@@ -1,0 +1,363 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CareVoice — Choose Scenario / Resident Library</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="b8bf3ec49bfe75d2===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1F6F6B',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#185956',
+        'primary-container': '#EAF3F2',
+        'on-primary-container': '#164A47',
+        'warning': '#D97706',
+        'on-warning': '#2A2A2A',
+        'warning-container': '#FEF6E6',
+        'on-warning-container': '#92400E',
+        'success': '#1B7A5E',
+        'on-success': '#FFFFFF',
+        'success-container': '#EAF6F1',
+        'on-success-container': '#145944',
+        'defensive': '#B45348',
+        'on-defensive': '#FFFFFF',
+        'defensive-container': '#FBECE9',
+        'on-defensive-container': '#8C3B32',
+        'facilitator': '#EEF4F8',
+        'facilitator-accent': '#3B6284',
+        'facilitator-border': '#CBD8E4',
+        'on-facilitator': '#1E3A5F',
+        'surface': '#F8F7F4',
+        'surface-glow': '#F3EFE8',
+        'surface-recessed': '#F7F4EE',
+        'on-surface': '#1F2933',
+        'on-surface-variant': '#52606D',
+        'surface-container': '#FFFFFF',
+        'on-surface-container': '#1F2933',
+        'outline': '#E8E3DB',
+        'outline-recessed': '#ECE7DF',
+        'outline-variant': '#D6D0C6',
+        'scrim': '#1F2933',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Fraunces"', 'sans-serif'],
+        'headline': ['"Fraunces"', 'sans-serif'],
+        'quote': ['"Newsreader"', '"Fraunces"', 'serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-md': ['32px', { lineHeight: '40px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'display-sm': ['30px', { lineHeight: '38px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'quote-md': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-lg': ['16px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&amp;family=Fraunces:opsz,wght@9..144,400;9..144,500&amp;family=Plus+Jakarta+Sans:wght@400;500&amp;display=swap" rel="stylesheet">
+  <style>
+    [hidden] { display: none !important; }
+    .carevoice-canvas {
+      background-color: #F8F7F4;
+      background-image:
+        radial-gradient(rgba(31, 41, 51, 0.02) 1px, transparent 1px),
+        radial-gradient(circle at 50% 35%, #F3EFE8 0%, #F8F7F4 72%);
+      background-size: 20px 20px, 100% 100%;
+    }
+    .frosted-backdrop {
+      background: rgba(242, 239, 232, 0.68);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+    .library-modal {
+      max-width: 980px;
+      border-radius: 24px;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow: 0 4px 12px rgba(31, 41, 51, 0.04), 0 28px 64px -16px rgba(31, 41, 51, 0.14);
+      animation: modalRiseIn 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    .resident-card {
+      border-radius: 24px;
+      transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1), border-color 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .resident-card-interactive:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 14px 32px -12px rgba(31, 111, 107, 0.16);
+    }
+    .resident-avatar-active {
+      box-shadow: 0 0 0 3px #FFFFFF, 0 0 0 6px #EAF3F2, 0 10px 24px -6px rgba(31, 111, 107, 0.25);
+    }
+    .resident-avatar-ready {
+      box-shadow: 0 0 0 3px #FFFFFF, 0 8px 20px -6px rgba(31, 41, 51, 0.14);
+    }
+    .resident-avatar-muted {
+      box-shadow: 0 0 0 3px #FFFFFF, 0 6px 16px -6px rgba(31, 41, 51, 0.08);
+    }
+    .cta-teal-glow {
+      box-shadow: 0 8px 20px -6px rgba(31, 111, 107, 0.32);
+      transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1), background-color 260ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .cta-teal-glow:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 12px 26px -6px rgba(31, 111, 107, 0.4);
+    }
+    @keyframes modalRiseIn {
+      from { opacity: 0; transform: translateY(10px) scale(0.99); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .library-modal { animation: none !important; }
+      .resident-card, .cta-teal-glow { transition: none !important; }
+    }
+    .portrait-ring-calibrated {
+      box-shadow: 0 0 0 3px #FFFFFF, 0 8px 20px -6px rgba(31, 41, 51, 0.12);
+    }
+  </style>
+</head>
+<body class="carevoice-canvas bg-surface text-on-surface font-body antialiased selection:bg-primary-container selection:text-on-primary-container">
+  <div class="relative min-h-screen flex flex-col overflow-hidden">
+    <!-- Subtle Background Context: Screen 1 Header & Recessed Brief Silhouette -->
+    <header class="w-full border-b border-outline bg-surface-container opacity-60 pointer-events-none" aria-hidden="true">
+      <div class="max-w-5xl mx-auto px-page-margin h-16 flex items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-sm">
+          <div class="w-9 h-9 rounded-md bg-primary-container flex items-center justify-center text-primary">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 12v0"></path>
+              <path d="M8 8v8"></path>
+              <path d="M12 4v16"></path>
+              <path d="M16 8v8"></path>
+              <path d="M20 12v0"></path>
+            </svg>
+          </div>
+          <span class="font-headline text-headline-md text-on-surface tracking-tight">CareVoice</span>
+        </div>
+        <div class="hidden sm:inline-flex items-center gap-gutter-xs px-3 py-1.5 rounded-full bg-surface border border-outline">
+          <span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
+          <span class="font-label text-label-sm text-on-surface-variant">Fictional Training Simulation • No Real Data</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Frosted Warm Alabaster Modal / Slide-Over Overlay -->
+    <main class="flex-1 frosted-backdrop flex items-center justify-center px-page-margin py-8">
+      <section class="library-modal w-full border border-outline p-7 sm:p-9 flex flex-col gap-gutter-lg" role="dialog" aria-modal="true" aria-labelledby="library-heading">
+        <!-- Modal Header -->
+        <div class="flex items-start justify-between gap-gutter-md border-b border-outline-recessed pb-5">
+          <div class="flex flex-col gap-1.5">
+            <span class="font-label text-label-sm uppercase tracking-wider text-primary" data-design-text-token="label-sm">
+              RESIDENT SCENARIO LIBRARY
+            </span>
+            <h1 id="library-heading" class="font-headline text-display-sm tracking-tight text-on-surface" data-design-text-token="display-sm">
+              Choose Scenario
+            </h1>
+            <p class="font-body text-body-md text-on-surface-variant max-w-2xl" data-design-text-token="body-md">
+              Practice trauma-informed pacing, consent, and personal-care communication across diverse resident personas.
+            </p>
+          </div>
+
+          <button type="button" id="close-library-btn" aria-label="Close Resident Library" class="w-9 h-9 rounded-full bg-surface-recessed hover:bg-primary-container/60 border border-outline flex items-center justify-center text-on-surface-variant hover:text-on-surface transition-colors duration-state-change shrink-0 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Top Filter Pills -->
+        <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+          <div class="inline-flex items-center p-1 rounded-full bg-surface-recessed border border-outline-recessed" role="tablist" aria-label="Filter residents by gender">
+            <button type="button" role="tab" aria-selected="true" data-filter="all" class="filter-pill px-4 py-1.5 rounded-full font-label text-label-sm bg-primary text-on-primary shadow-sm transition-all duration-state-change focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-1" data-design-text-token="label-sm">
+              All Residents
+            </button>
+            <button type="button" role="tab" aria-selected="false" data-filter="female" class="filter-pill px-4 py-1.5 rounded-full font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-all duration-state-change focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-1" data-design-text-token="label-sm">
+              Female Residents
+            </button>
+            <button type="button" role="tab" aria-selected="false" data-filter="male" class="filter-pill px-4 py-1.5 rounded-full font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-all duration-state-change focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-1" data-design-text-token="label-sm">
+              Male Residents
+            </button>
+          </div>
+
+          <span id="resident-count-label" class="font-label text-label-sm text-on-surface-variant tabular-nums" data-design-text-token="label-sm">
+            Showing 3 resident scenarios
+          </span>
+        </div>
+
+        <!-- 3-Card Resident Grid -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-gutter-md" id="resident-grid">
+          <!-- CARD 1: Margaret (Active / Selected) -->
+          <article data-resident-gender="female" class="resident-card resident-card-interactive bg-surface-container border-2 border-primary p-6 flex flex-col gap-gutter-md shadow-sm">
+            <div class="flex items-start justify-between gap-2">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrBhL_nGxL2wum3IH4GOOLg9y7nL_Wtn86MFlAJS-qzic-NYtaAHgafjCmf5OD7lWEnVOHAkchGYnSp-mpdfW-8Fxnpp0GIlIf_NyidStHzLuM2LjsW4aYx1uc0ouDop13y5rtnF4Ig3o3VHacPmkKB-7wHCirGvn9V_HB3WymTYvXLBx5R51i4ByXmWZIGJ2XFsxliGm3ZpZOF4xR832-6VQCBNMgUWtS0bkDjsbmIiZMrL_hv0aQKf" alt="Portrait of Margaret, an 82-year-old woman with silver hair in a sage-green knit cardigan" class="w-16 h-16 rounded-full object-cover resident-avatar-active shrink-0" data-stitch-original-src="0850bad68d53e2d9===../../images/margaret_avatar.jpg">
+              <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm" data-design-text-token="label-sm">
+                <span class="w-1.5 h-1.5 rounded-full bg-primary" aria-hidden="true"></span>
+                Active Scenario
+              </span>
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <h2 class="font-headline text-headline-md text-on-surface tracking-tight" data-design-text-token="headline-md">
+                Margaret
+              </h2>
+              <p class="font-label text-label-sm text-primary" data-design-text-token="label-sm">
+                Female • Age 82 • Mild Memory Loss • Morning Shower
+              </p>
+              <p class="font-body text-body-md text-on-surface-variant pt-1" data-design-text-token="body-md">
+                Feels cold, anxious about privacy, and easily overwhelmed when rushed.
+              </p>
+            </div>
+
+            <div class="mt-auto pt-3">
+              <button type="button" class="w-full inline-flex items-center justify-center px-5 py-3 rounded-full bg-primary hover:bg-primary-hover text-on-primary font-label text-label-md cta-teal-glow focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2" data-design-text-token="label-md">
+                Continue with Margaret
+              </button>
+            </div>
+          </article>
+
+          <!-- CARD 2: Arthur (Male Counterpart — Ready / Alternate Design) -->
+          <article data-resident-gender="male" class="resident-card resident-card-interactive bg-surface-container border border-outline p-6 flex flex-col gap-gutter-md shadow-sm">
+            <div class="flex items-start justify-between gap-2">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrANUIjSLznPoBigwRju7UtypMqnVsJ8-BiFdMQ-AQHzAImYXPMqgjgs5miHowIDSp3LY0VMDQVBBI-3gFsoBR8LGNEQ67-9xopcMkRQ5elP4-N1rtxXQOB1jRqannlgYxqlMuI13rGwFExGycX_81A63Qq_HrN765zmO5LpjBdvg6OvXB9APgzP9gmo3nlQmEFAKJqD1HJoVu72Ic4n0nI8k9u13BmBJcyiCX-vIxRZ8rCmgcheYw" alt="Portrait of Arthur, an 84-year-old retired carpenter with neat silver-white hair in a navy-slate knit sweater" class="w-16 h-16 rounded-full object-cover resident-avatar-ready shrink-0" data-stitch-original-src="c8888a59779f85a1===../../images/arthur_avatar.jpg">
+              <span class="inline-flex items-center px-3 py-1 rounded-full bg-surface-recessed border border-outline text-on-surface-variant font-label text-label-sm" data-design-text-token="label-sm">
+                Alternate Ready
+              </span>
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <h2 class="font-headline text-headline-md text-on-surface tracking-tight" data-design-text-token="headline-md">
+                Arthur
+              </h2>
+              <p class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">
+                Male • Age 84 • Early Dementia • Personal Care &amp; Independence
+              </p>
+              <p class="font-body text-body-md text-on-surface-variant pt-1" data-design-text-token="body-md">
+                Proud and fiercely independent; bristles when spoken down to and fears losing autonomy during washing.
+              </p>
+            </div>
+
+            <div class="mt-auto pt-3">
+              <button type="button" class="w-full inline-flex items-center justify-center px-5 py-3 rounded-full bg-surface-container hover:bg-primary-container/60 border border-primary text-primary font-label text-label-md transition-colors duration-state-change focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2" data-design-text-token="label-md">
+                Preview Arthur Scenario
+              </button>
+            </div>
+          </article>
+
+          <!-- CARD 3: Lakshmi (Future Expansion — Subtle Muted Card) -->
+          <article data-resident-gender="female" class="resident-card bg-surface-recessed/75 border border-outline-recessed p-6 flex flex-col gap-gutter-md">
+            <div class="flex items-start justify-between gap-2">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrCVMaVXtxvxspxSenVgzahPqZ9TmwaX6qvom4qEccyZEDWlyV8VMy9gpaGTKhlmRKWGzTuoEy8C3SSKmxJNZ5cdSIu_p0Xydvd-MdODrTJ4xcU6RCS-QiqnYmuIw71OcMwlBpE7_I_PMl_uxGBU_nxg3uMX_M8qOB-5iycokAXtOmAcNzXCVd8BE0bsM5lLb-ychW4vaNiv5lYng5kTntWR7OfdEuQ4QU1jZHfNouJ-5i02e_1Nrus" alt="Portrait of Lakshmi, a 79-year-old woman with silver-streaked hair wearing a soft cream shawl" class="w-16 h-16 rounded-full object-cover resident-avatar-muted opacity-90 shrink-0" data-stitch-original-src="1d9ced766d8d85a5===../../images/lakshmi_avatar.jpg">
+              <span class="inline-flex items-center px-2.5 py-1 rounded-full bg-warning-container border border-outline text-on-warning-container font-label text-label-sm whitespace-nowrap shrink-0" data-design-text-token="label-sm">
+                Coming Soon • Next Release
+              </span>
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <h2 class="font-headline text-headline-md text-on-surface tracking-tight" data-design-text-token="headline-md">
+                Lakshmi
+              </h2>
+              <p class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">
+                Female • Age 79 • Cultural Modesty &amp; Evening Care
+              </p>
+              <p class="font-body text-body-md text-on-surface-variant pt-1" data-design-text-token="body-md">
+                Values unhurried cultural modesty, clear verbal reassurance, and gentle pacing before evening care.
+              </p>
+            </div>
+
+            <div class="mt-auto pt-3">
+              <div class="w-full inline-flex items-center justify-center px-5 py-3 rounded-full bg-surface-recessed border border-outline-recessed text-on-surface-variant font-label text-label-md" data-design-text-token="label-md">
+                In Clinical Review
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var filterPills = document.querySelectorAll('.filter-pill');
+      var cards = document.querySelectorAll('#resident-grid article');
+      var countLabel = document.getElementById('resident-count-label');
+
+      var activeClasses = ['bg-primary', 'text-on-primary', 'shadow-sm'];
+      var inactiveClasses = ['text-on-surface-variant', 'hover:text-on-surface'];
+
+      filterPills.forEach(function (pill) {
+        pill.addEventListener('click', function () {
+          var filter = pill.getAttribute('data-filter');
+
+          filterPills.forEach(function (btn) {
+            btn.setAttribute('aria-selected', 'false');
+            activeClasses.forEach(function (c) { btn.classList.remove(c); });
+            inactiveClasses.forEach(function (c) { btn.classList.add(c); });
+          });
+          pill.setAttribute('aria-selected', 'true');
+          inactiveClasses.forEach(function (c) { pill.classList.remove(c); });
+          activeClasses.forEach(function (c) { pill.classList.add(c); });
+
+          var visibleCount = 0;
+          cards.forEach(function (card) {
+            var gender = card.getAttribute('data-resident-gender');
+            var show = filter === 'all' || gender === filter;
+            card.hidden = !show;
+            if (show) visibleCount += 1;
+          });
+
+          if (countLabel) {
+            countLabel.textContent = 'Showing ' + visibleCount + (visibleCount === 1 ? ' resident scenario' : ' resident scenarios');
+          }
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

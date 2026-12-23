@@ -1,0 +1,626 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CareVoice — Roleplay (Arthur • Male Resident)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="b8bf3ec49bfe75d2===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1F6F6B',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#185956',
+        'primary-container': '#EAF3F2',
+        'on-primary-container': '#164A47',
+        'warning': '#D97706',
+        'on-warning': '#2A2A2A',
+        'warning-container': '#FEF6E6',
+        'on-warning-container': '#92400E',
+        'success': '#1B7A5E',
+        'on-success': '#FFFFFF',
+        'success-container': '#EAF6F1',
+        'on-success-container': '#145944',
+        'defensive': '#B45348',
+        'on-defensive': '#FFFFFF',
+        'defensive-container': '#FBECE9',
+        'on-defensive-container': '#8C3B32',
+        'facilitator': '#EEF4F8',
+        'facilitator-accent': '#3B6284',
+        'facilitator-border': '#CBD8E4',
+        'on-facilitator': '#1E3A5F',
+        'surface': '#F8F7F4',
+        'surface-glow': '#F3EFE8',
+        'surface-recessed': '#F7F4EE',
+        'on-surface': '#1F2933',
+        'on-surface-variant': '#52606D',
+        'surface-container': '#FFFFFF',
+        'on-surface-container': '#1F2933',
+        'outline': '#E8E3DB',
+        'outline-recessed': '#ECE7DF',
+        'outline-variant': '#D6D0C6',
+        'scrim': '#1F2933',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Fraunces"', 'sans-serif'],
+        'headline': ['"Fraunces"', 'sans-serif'],
+        'quote': ['"Newsreader"', '"Fraunces"', 'serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-md': ['32px', { lineHeight: '40px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'display-sm': ['30px', { lineHeight: '38px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'quote-md': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-lg': ['16px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&amp;family=Newsreader:ital,opsz,wght@0,6..72,400;1,6..72,400&amp;family=Plus+Jakarta+Sans:wght@400;500&amp;display=swap" rel="stylesheet">
+  <style>
+    [hidden] { display: none !important; }
+    .carevoice-canvas {
+      background-color: #F8F7F4;
+      background-image:
+        radial-gradient(rgba(31, 41, 51, 0.02) 1px, transparent 1px),
+        radial-gradient(circle at 50% 35%, #F2EDE3 0%, #F8F7F4 72%);
+      background-size: 20px 20px, 100% 100%;
+    }
+    .carevoice-card {
+      box-shadow: 0 2px 6px rgba(31, 41, 51, 0.03), 0 18px 40px -12px rgba(56, 66, 76, 0.08);
+    }
+    .portrait-stage {
+      width: 284px;
+      height: 284px;
+    }
+    .arthur-hero-portrait {
+      width: 188px;
+      height: 188px;
+      box-shadow:
+        0 0 0 3px #FFFFFF,
+        0 0 0 6px rgba(255, 255, 255, 0.68),
+        0 0 34px 4px rgba(180, 128, 72, 0.16),
+        0 16px 36px -8px rgba(59, 82, 102, 0.22);
+    }
+    .stage-honey-cedar-wash {
+      background: radial-gradient(ellipse 68% 58% at 50% 44%, rgba(242, 232, 214, 0.74) 0%, rgba(235, 224, 206, 0.34) 42%, transparent 74%);
+    }
+    .guarded-ambient-glow {
+      background: radial-gradient(circle, rgba(180, 128, 72, 0.15) 0%, rgba(59, 82, 102, 0.09) 48%, transparent 72%);
+    }
+    .cedar-ring-outer {
+      border-color: rgba(71, 93, 112, 0.22);
+      background-color: rgba(238, 242, 245, 0.36);
+    }
+    .cedar-ring-mid {
+      border-color: rgba(148, 114, 78, 0.28);
+      background-color: rgba(247, 241, 230, 0.42);
+    }
+    .cedar-ring-inner {
+      border-color: rgba(217, 119, 6, 0.34);
+      background-color: rgba(254, 246, 230, 0.38);
+    }
+    .memory-toast-glass {
+      background: rgba(255, 253, 249, 0.9);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      box-shadow: 0 4px 16px -4px rgba(31, 41, 51, 0.07), 0 1px 3px rgba(180, 128, 72, 0.1);
+    }
+    .mood-pill-glow {
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 2px 10px -2px rgba(180, 128, 72, 0.16);
+      transition: background-color 300ms cubic-bezier(0.22, 1, 0.36, 1), color 300ms cubic-bezier(0.22, 1, 0.36, 1), border-color 300ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 300ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .arthur-caption-text {
+      font-family: 'Newsreader', 'Fraunces', Georgia, serif;
+      font-size: 22px;
+      line-height: 1.5;
+      font-weight: 400;
+      font-style: italic;
+      color: #26313A;
+    }
+    .arthur-bubble-quote {
+      font-family: 'Newsreader', 'Fraunces', Georgia, serif;
+    }
+    .caption-quote-mark {
+      font-family: 'Newsreader', 'Fraunces', Georgia, serif;
+      font-size: 56px;
+      line-height: 1;
+      color: rgba(71, 93, 112, 0.24);
+    }
+    .mic-btn-68 {
+      width: 68px;
+      height: 68px;
+      background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(0, 0, 0, 0.05) 100%);
+      box-shadow:
+        inset 0 1px 1px rgba(255, 255, 255, 0.35),
+        0 0 0 7px rgba(31, 111, 107, 0.13),
+        0 10px 22px -6px rgba(31, 111, 107, 0.38);
+      transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1), background-color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .mic-btn-68:hover {
+      transform: translateY(-2px);
+      box-shadow:
+        inset 0 1px 1px rgba(255, 255, 255, 0.4),
+        0 0 0 12px rgba(31, 111, 107, 0.18),
+        0 0 0 22px rgba(31, 111, 107, 0.07),
+        0 14px 28px -6px rgba(31, 111, 107, 0.44);
+    }
+    .mic-btn-68:active {
+      transform: scale(0.96);
+    }
+    .dock-pill {
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(232, 227, 219, 0.92);
+      box-shadow: 0 8px 26px -6px rgba(31, 41, 51, 0.08), 0 1px 3px rgba(31, 41, 51, 0.04);
+    }
+    @keyframes concentricBreath {
+      0%, 100% { transform: scale(1); opacity: 0.72; }
+      50% { transform: scale(1.06); opacity: 0.28; }
+    }
+    @keyframes waveTick {
+      0%, 100% { transform: scaleY(0.45); opacity: 0.55; }
+      50% { transform: scaleY(1); opacity: 1; }
+    }
+    @keyframes softRiseIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .ring-1 { animation: concentricBreath 4s ease-in-out infinite 0s; }
+    .ring-2 { animation: concentricBreath 4s ease-in-out infinite 0.5s; }
+    .ring-3 { animation: concentricBreath 4s ease-in-out infinite 1s; }
+    .tick-1 { animation: waveTick 1.3s ease-in-out infinite 0s; }
+    .tick-2 { animation: waveTick 1.3s ease-in-out infinite 0.2s; }
+    .tick-3 { animation: waveTick 1.3s ease-in-out infinite 0.4s; }
+    .arthur-caption-text,
+    #panel-transcript > div,
+    #panel-inspector > div {
+      animation: softRiseIn 350ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    button:not(.mic-btn-68), a[class*="rounded-full"] {
+      transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 220ms cubic-bezier(0.22, 1, 0.36, 1), color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    button:not(.mic-btn-68):hover:not(:disabled), a[class*="rounded-full"]:hover {
+      transform: translateY(-2px);
+    }
+    button:not(.mic-btn-68):active:not(:disabled), a[class*="rounded-full"]:active {
+      transform: translateY(0) scale(0.98);
+    }
+    .ladder-seg-l1 { background-color: #C26356; }
+    .ladder-seg-l2 { background-color: #D97706; }
+    .ladder-seg-l3 { background-color: #1F6F6B; }
+    .ladder-seg-l4 { background-color: #1B7A5E; }
+    .ladder-node-active {
+      box-shadow: 0 0 0 2.5px #FFFFFF, 0 0 0 4.5px rgba(217, 119, 6, 0.34), 0 0 10px rgba(217, 119, 6, 0.28);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body class="carevoice-canvas bg-surface text-on-surface font-body antialiased selection:bg-primary-container selection:text-on-primary-container">
+  <div class="min-h-screen flex flex-col">
+    <!-- Minimal Top Header Bar -->
+    <header class="w-full border-b border-outline bg-surface-container">
+      <div class="max-w-7xl mx-auto px-page-margin h-16 flex items-center justify-between gap-gutter-md">
+        <!-- Left: CareVoice Logo + Session with Arthur -->
+        <div class="flex items-center gap-gutter-md">
+          <div class="flex items-center gap-gutter-sm">
+            <div class="w-9 h-9 rounded-md bg-primary-container flex items-center justify-center text-primary" aria-hidden="true">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 12v0"></path>
+                <path d="M8 8v8"></path>
+                <path d="M12 4v16"></path>
+                <path d="M16 8v8"></path>
+                <path d="M20 12v0"></path>
+              </svg>
+            </div>
+            <span class="font-headline text-headline-md text-on-surface tracking-tight" data-design-text-token="headline-md">CareVoice</span>
+          </div>
+          <span class="text-outline-variant" aria-hidden="true">/</span>
+          <span class="font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">Session with Arthur</span>
+        </div>
+
+        <!-- Right: Live Timer Pill + Hide/Show Panel Toggle + End Session & Get Feedback -->
+        <div class="flex items-center gap-gutter-sm sm:gap-gutter-md">
+          <div class="inline-flex items-center gap-gutter-xs px-3.5 py-1.5 rounded-full bg-success-container border border-outline">
+            <span class="w-2 h-2 rounded-full bg-success" aria-hidden="true"></span>
+            <span class="font-label text-label-md text-on-success-container tabular-nums" data-design-text-token="label-md">01:48</span>
+          </div>
+
+          <button type="button" id="toggle-panel-btn" aria-expanded="true" class="hidden sm:inline-flex items-center gap-gutter-xs px-3.5 py-2 rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-recessed transition-colors duration-state-change">
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="18" height="18" x="3" y="3" rx="2"></rect>
+              <path d="M15 3v18"></path>
+            </svg>
+            <span id="toggle-panel-label" class="font-label text-label-md" data-design-text-token="label-md">Hide Panel</span>
+          </button>
+
+          <button type="button" class="inline-flex items-center justify-center px-4 py-2 rounded-full border border-outline-variant bg-surface-container hover:bg-surface-recessed text-on-surface transition-colors duration-state-change" data-component-id="end-session-btn" data-component-type="button" data-component-variant="outline">
+            <span class="font-label text-label-md" data-design-text-token="label-md">End Session &amp; Get Feedback</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Two-Column Workspace (~68% Main Stage / ~32% Unified Right Panel) -->
+    <main id="workspace-grid" class="flex-1 w-full max-w-7xl mx-auto px-page-margin py-gutter-xl grid grid-cols-1 lg:grid-cols-[68fr_32fr] gap-gutter-lg items-stretch">
+      <!-- Left Main Stage (~68% width) -->
+      <section class="relative overflow-hidden bg-surface-container border border-outline rounded-xl carevoice-card p-8 sm:p-10 flex flex-col items-center justify-between gap-gutter-lg" aria-label="Voice roleplay studio with Arthur">
+        <!-- Atmospheric Stage Depth: Subtle Honey & Cedar-Slate Daylight Wash -->
+        <div class="stage-honey-cedar-wash absolute inset-0 pointer-events-none" aria-hidden="true"></div>
+
+        <!-- Top Stage Row: Mood Pill + Floating Memory Recalled Micro-Toast -->
+        <div class="relative z-10 w-full flex flex-col sm:flex-row items-center justify-between gap-gutter-sm">
+          <div class="mood-pill-glow inline-flex items-center gap-gutter-sm px-4 py-1.5 rounded-full bg-warning-container border border-outline shrink-0">
+            <span class="relative flex items-center justify-center w-3 h-3 shrink-0" aria-hidden="true">
+              <span class="absolute inset-0 rounded-full bg-warning/25"></span>
+              <span class="relative w-2 h-2 rounded-full bg-warning"></span>
+            </span>
+            <span class="font-label text-label-md text-on-warning-container" data-design-text-token="label-md">Arthur feels: Guarded</span>
+          </div>
+
+          <!-- Floating "Memory Recalled" Micro-Toast -->
+          <div class="memory-toast-glass inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-outline" role="status" aria-live="polite">
+            <svg class="w-3.5 h-3.5 text-warning shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 17v5"></path>
+              <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
+            </svg>
+            <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">
+              Remembered: <span class="text-on-surface">Prefers handling his own washcloth</span>
+            </span>
+          </div>
+        </div>
+
+        <!-- 2. Center Focal Point: Living Portrait Medallion + 3 Translucent Waveform Rings + Live Voice Rim Badge -->
+        <div class="relative z-10 flex flex-col items-center gap-gutter-lg text-center w-full max-w-2xl">
+          <div class="portrait-stage relative flex items-center justify-center">
+            <!-- Volumetric Emotional Glow (Cedar-Slate & Honey Daylight) -->
+            <div class="guarded-ambient-glow absolute inset-0 rounded-full" aria-hidden="true"></div>
+            <!-- Ring 3 (Outer Acoustic Ripple) -->
+            <div class="ring-3 cedar-ring-outer absolute inset-2 rounded-full border" aria-hidden="true"></div>
+            <!-- Ring 2 (Middle Acoustic Ripple) -->
+            <div class="ring-2 cedar-ring-mid absolute inset-6 rounded-full border" aria-hidden="true"></div>
+            <!-- Ring 1 (Inner Volumetric Ring) -->
+            <div class="ring-1 cedar-ring-inner absolute inset-10 rounded-full border" aria-hidden="true"></div>
+
+            <!-- Arthur Hero Portrait inside Glass-and-Light Medallion -->
+            <div class="relative">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrANUIjSLznPoBigwRju7UtypMqnVsJ8-BiFdMQ-AQHzAImYXPMqgjgs5miHowIDSp3LY0VMDQVBBI-3gFsoBR8LGNEQ67-9xopcMkRQ5elP4-N1rtxXQOB1jRqannlgYxqlMuI13rGwFExGycX_81A63Qq_HrN765zmO5LpjBdvg6OvXB9APgzP9gmo3nlQmEFAKJqD1HJoVu72Ic4n0nI8k9u13BmBJcyiCX-vIxRZ8rCmgcheYw" alt="Portrait of Arthur, 84, retired carpenter in a navy-slate knit sweater in warm sunlit room bokeh" class="arthur-hero-portrait relative rounded-full object-cover" data-stitch-original-src="c8888a59779f85a1===../../images/arthur_avatar.jpg">
+              <!-- Tiny Floating "Live Voice" Audio Equalizer Badge tucked at bottom-right rim -->
+              <div class="absolute bottom-2 right-2 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-surface-container border border-outline shadow-sm" aria-label="Arthur live voice active" title="Live Voice">
+                <span class="tick-1 w-1 h-2.5 rounded-full bg-primary"></span>
+                <span class="tick-3 w-1 h-3.5 rounded-full bg-primary"></span>
+                <span class="tick-2 w-1 h-2 rounded-full bg-primary"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Spacious Spoken Caption Bubble in Newsreader Regular Italic -->
+          <div class="relative w-full max-w-xl px-8 py-6 rounded-lg bg-surface-container/90 border border-outline-recessed shadow-sm">
+            <span class="caption-quote-mark absolute top-2 left-4 select-none pointer-events-none" aria-hidden="true">“</span>
+            <p class="arthur-caption-text text-pretty relative pl-5" data-design-text-token="quote-md">
+              I&#39;ve washed myself for eighty years, thank you very much. I don&#39;t need someone hovering over me.”
+            </p>
+          </div>
+        </div>
+
+        <!-- 3. Tactile Frosted-Glass Floating Voice Control Dock (Sage-Teal Primary Mic Preserved) -->
+        <div class="relative z-10 w-full flex flex-col items-center gap-gutter-sm pt-2">
+          <div class="dock-pill inline-flex items-center gap-gutter-md sm:gap-gutter-lg px-5 py-3 rounded-full">
+            <!-- Left: Replay Audio -->
+            <button type="button" class="inline-flex items-center gap-gutter-xs px-4 py-2.5 rounded-full bg-surface-container border border-outline hover:bg-primary-container text-on-surface transition-colors duration-state-change">
+              <svg class="w-4 h-4 shrink-0 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              </svg>
+              <span class="font-label text-label-md" data-design-text-token="label-md">Replay Audio</span>
+            </button>
+
+            <!-- Center: Raised 68px Specular Sage-Teal Circular Mic Button -->
+            <div class="flex flex-col items-center gap-gutter-xs">
+              <button type="button" aria-label="Hold or Click to Speak" class="mic-btn-68 rounded-full bg-primary hover:bg-primary-hover text-on-primary flex items-center justify-center transition-colors duration-state-change focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2" data-component-id="mic-studio-btn" data-component-type="button" data-component-variant="primary">
+                <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                  <line x1="12" y1="19" x2="12" y2="22"></line>
+                </svg>
+              </button>
+            </div>
+
+            <!-- Right: Type instead -->
+            <button type="button" id="type-instead-btn" class="inline-flex items-center gap-gutter-xs px-4 py-2.5 rounded-full bg-surface-container border border-outline hover:bg-primary-container text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">
+              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect width="20" height="16" x="2" y="4" rx="2"></rect>
+                <path d="M6 8h.01"></path>
+                <path d="M10 8h.01"></path>
+                <path d="M14 8h.01"></path>
+                <path d="M18 8h.01"></path>
+                <path d="M8 12h.01"></path>
+                <path d="M12 12h.01"></path>
+                <path d="M16 12h.01"></path>
+                <path d="M7 16h10"></path>
+              </svg>
+              <span class="font-label text-label-md" data-design-text-token="label-md">Type instead</span>
+            </button>
+          </div>
+
+          <div class="flex flex-col items-center gap-0.5 pt-1">
+            <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Hold or Click to Speak • Spacebar</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Unified Full-Height Right Floating Card (~32% width) -->
+      <aside id="side-panel" class="bg-surface-container border border-outline rounded-xl carevoice-card flex flex-col justify-between overflow-hidden" aria-label="Session transcript and evaluator inspector">
+        <!-- Top: Segmented Tab Switcher + Scrollable Content -->
+        <div class="p-5 flex flex-col gap-gutter-md flex-1">
+          <!-- Segmented Tab Switcher -->
+          <div class="grid grid-cols-2 p-1 rounded-lg bg-surface-recessed border border-outline-recessed" role="tablist" aria-label="Side panel views">
+            <button type="button" role="tab" id="tab-transcript" aria-selected="true" class="px-3 py-2 rounded-md bg-surface-container text-on-surface shadow-sm font-label text-label-md transition-colors duration-state-change" data-design-text-token="label-md">
+              Transcript
+            </button>
+            <button type="button" role="tab" id="tab-inspector" aria-selected="false" class="px-3 py-2 rounded-md text-on-surface-variant hover:text-on-surface font-label text-label-md transition-colors duration-state-change" data-design-text-token="label-md">
+              Inspector
+            </button>
+          </div>
+
+          <!-- Transcript Panel (Active by Default) -->
+          <div id="panel-transcript" class="flex-1 flex flex-col justify-between gap-gutter-md" role="tabpanel" aria-labelledby="tab-transcript">
+            <div class="flex flex-col gap-gutter-md">
+              <!-- Bubble 1: Student with "You" Avatar -->
+              <div class="flex items-end justify-end gap-gutter-sm">
+                <div class="flex flex-col items-end gap-gutter-xs">
+                  <div class="max-w-xs px-4 py-3 rounded-lg bg-primary-container text-on-primary-container">
+                    <p class="font-body text-body-md text-pretty" data-design-text-token="body-md">
+                      Good morning, Arthur. I&#39;m Sam, one of the nursing students here today. How are you feeling?
+                    </p>
+                  </div>
+                  <span class="font-label text-label-sm text-on-surface-variant tabular-nums" data-design-text-token="label-sm">You • 00:14</span>
+                </div>
+                <div class="w-7 h-7 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0 mb-5" aria-hidden="true">
+                  <span class="font-label text-label-sm" data-design-text-token="label-sm">You</span>
+                </div>
+              </div>
+
+              <!-- Bubble 2: Arthur with "A" Avatar -->
+              <div class="flex items-end justify-start gap-gutter-sm">
+                <div class="w-7 h-7 rounded-full bg-surface-recessed border border-outline-recessed text-on-surface flex items-center justify-center shrink-0 mb-5" aria-hidden="true">
+                  <span class="font-headline text-label-sm" data-design-text-token="label-sm">A</span>
+                </div>
+                <div class="flex flex-col items-start gap-gutter-xs">
+                  <div class="max-w-xs px-4 py-3 rounded-lg bg-surface-recessed border border-outline-recessed text-on-surface">
+                    <p class="arthur-bubble-quote text-body-md text-pretty" data-design-text-token="body-md">
+                      Morning, Sam. Doing fine on my own—didn&#39;t ask for a chaperone.
+                    </p>
+                  </div>
+                  <span class="font-label text-label-sm text-on-surface-variant tabular-nums" data-design-text-token="label-sm">Arthur • 00:38</span>
+                </div>
+              </div>
+
+              <!-- Bubble 3: Arthur (Latest) with "A" Avatar -->
+              <div class="flex items-end justify-start gap-gutter-sm">
+                <div class="w-7 h-7 rounded-full bg-surface-recessed border border-outline-recessed text-on-surface flex items-center justify-center shrink-0 mb-5" aria-hidden="true">
+                  <span class="font-headline text-label-sm" data-design-text-token="label-sm">A</span>
+                </div>
+                <div class="flex flex-col items-start gap-gutter-xs">
+                  <div class="max-w-xs px-4 py-3 rounded-lg bg-surface-recessed border border-outline-recessed text-on-surface">
+                    <p class="arthur-bubble-quote text-body-md text-pretty" data-design-text-token="body-md">
+                      I&#39;ve washed myself for eighty years, thank you very much. I don&#39;t need someone hovering over me.
+                    </p>
+                  </div>
+                  <span class="font-label text-label-sm text-on-surface-variant tabular-nums" data-design-text-token="label-sm">Arthur • 01:42</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Subtle Bottom Hint Bar -->
+            <div class="pt-3 border-t border-outline-recessed text-center">
+              <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Live speech transcript • Auto-saved for debrief</span>
+            </div>
+          </div>
+
+          <!-- Full Inspector Panel (Hidden until Inspector Tab Selected) -->
+          <div id="panel-inspector" class="flex flex-col gap-gutter-md" role="tabpanel" aria-labelledby="tab-inspector" hidden>
+            <div class="flex flex-col gap-gutter-sm p-4 rounded-lg bg-surface-recessed border border-outline-recessed">
+              <div class="flex items-center justify-between gap-gutter-sm">
+                <span class="font-label text-label-sm uppercase tracking-wider text-on-surface-variant" data-design-text-token="label-sm">4-Level Emotional Journey</span>
+                <span class="font-label text-label-md text-on-surface tabular-nums" data-design-text-token="label-md">4 / 10</span>
+              </div>
+
+              <!-- 4-Segment Stepping Trust Ladder -->
+              <div class="grid grid-cols-4 gap-1.5 items-end pt-1" role="progressbar" aria-valuenow="4" aria-valuemin="0" aria-valuemax="10" aria-label="Arthur emotional level: L2 Guarded, 4 out of 10">
+                <div class="flex flex-col gap-1.5">
+                  <div class="h-1.5 rounded-full ladder-seg-l1 opacity-80"></div>
+                  <div class="flex items-center gap-1">
+                    <span class="w-1.5 h-1.5 rounded-full ladder-seg-l1 shrink-0" aria-hidden="true"></span>
+                    <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">L1</span>
+                  </div>
+                </div>
+                <div class="flex flex-col gap-1.5">
+                  <div class="h-2.5 rounded-full ladder-seg-l2"></div>
+                  <div class="flex items-center gap-1.5">
+                    <span class="w-2 h-2 rounded-full ladder-seg-l2 ladder-node-active shrink-0" aria-hidden="true"></span>
+                    <span class="font-label text-label-sm text-on-warning-container" data-design-text-token="label-sm">L2 • Guarded</span>
+                  </div>
+                </div>
+                <div class="flex flex-col gap-1.5">
+                  <div class="h-3 rounded-full bg-surface-container border border-outline"></div>
+                  <div class="flex items-center gap-1">
+                    <span class="w-1.5 h-1.5 rounded-full ladder-seg-l3 opacity-40 shrink-0" aria-hidden="true"></span>
+                    <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">L3</span>
+                  </div>
+                </div>
+                <div class="flex flex-col gap-1.5">
+                  <div class="h-3.5 rounded-full bg-surface-container border border-outline"></div>
+                  <div class="flex items-center gap-1">
+                    <span class="w-1.5 h-1.5 rounded-full ladder-seg-l4 opacity-40 shrink-0" aria-hidden="true"></span>
+                    <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">L4</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Last Turn Impact Chip -->
+              <div class="flex flex-col gap-1.5 pt-2.5 border-t border-outline-recessed">
+                <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Last Turn Impact</span>
+                <div class="inline-flex items-center self-start px-3 py-1 rounded-full bg-success-container border border-outline font-label text-label-sm text-on-success-container tabular-nums" data-design-text-token="label-sm">
+                  +1 • Respected personal space
+                </div>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between p-4 rounded-lg bg-surface-recessed border border-outline-recessed">
+              <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Detected Tone</span>
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface-container border border-outline font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Calm &amp; Respectful</span>
+            </div>
+
+            <div class="flex flex-col gap-gutter-sm p-4 rounded-lg bg-surface-recessed border border-outline-recessed">
+              <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Memory Anchors</span>
+              <ul class="flex flex-col gap-gutter-xs">
+                <li class="flex items-center gap-gutter-sm">
+                  <span class="w-1.5 h-1.5 rounded-full bg-primary shrink-0" aria-hidden="true"></span>
+                  <span class="font-body text-body-md text-on-surface" data-design-text-token="body-md">Retired carpenter</span>
+                </li>
+                <li class="flex items-center gap-gutter-sm">
+                  <span class="w-1.5 h-1.5 rounded-full bg-primary shrink-0" aria-hidden="true"></span>
+                  <span class="font-body text-body-md text-on-surface" data-design-text-token="body-md">Values independence</span>
+                </li>
+                <li class="flex items-center gap-gutter-sm">
+                  <span class="w-1.5 h-1.5 rounded-full bg-primary shrink-0" aria-hidden="true"></span>
+                  <span class="font-body text-body-md text-on-surface" data-design-text-token="body-md">Prefers handling his own washcloth</span>
+                </li>
+              </ul>
+            </div>
+
+            <div class="flex items-center justify-between p-4 rounded-lg bg-surface-recessed border border-outline-recessed">
+              <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Safety Status</span>
+              <span class="inline-flex items-center gap-gutter-xs px-2.5 py-0.5 rounded-full bg-success-container font-label text-label-sm text-on-success-container" data-design-text-token="label-sm">Clear</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Compact Slim 4-Level Emotional Journey Indicator Bar Pinned at Bottom Edge -->
+        <button type="button" id="mini-inspector-link" class="w-full px-5 py-3 bg-surface-recessed border-t border-outline-recessed flex flex-col gap-2 hover:bg-primary-container/50 transition-colors duration-state-change text-left">
+          <div class="w-full grid grid-cols-4 gap-1 items-center" aria-hidden="true">
+            <span class="h-1.5 rounded-full ladder-seg-l1 opacity-80"></span>
+            <span class="h-1.5 rounded-full ladder-seg-l2 ladder-node-active"></span>
+            <span class="h-1.5 rounded-full bg-surface-container border border-outline"></span>
+            <span class="h-1.5 rounded-full bg-surface-container border border-outline"></span>
+          </div>
+          <div class="w-full flex items-center justify-between gap-2">
+            <span class="font-label text-label-sm text-on-surface tabular-nums" data-design-text-token="label-sm">L2 • Guarded (4/10) • Safety: Clear</span>
+            <span class="font-label text-label-sm text-primary shrink-0" data-design-text-token="label-sm">Inspector →</span>
+          </div>
+        </button>
+      </aside>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var tabTranscript = document.getElementById('tab-transcript');
+      var tabInspector = document.getElementById('tab-inspector');
+      var panelTranscript = document.getElementById('panel-transcript');
+      var panelInspector = document.getElementById('panel-inspector');
+      var miniLink = document.getElementById('mini-inspector-link');
+      var togglePanelBtn = document.getElementById('toggle-panel-btn');
+      var togglePanelLabel = document.getElementById('toggle-panel-label');
+      var sidePanel = document.getElementById('side-panel');
+      var workspaceGrid = document.getElementById('workspace-grid');
+
+      function selectTab(tab) {
+        var isInspector = tab === 'inspector';
+        tabTranscript.setAttribute('aria-selected', String(!isInspector));
+        tabInspector.setAttribute('aria-selected', String(isInspector));
+
+        if (isInspector) {
+          tabInspector.classList.add('bg-surface-container', 'text-on-surface', 'shadow-sm');
+          tabInspector.classList.remove('text-on-surface-variant');
+          tabTranscript.classList.remove('bg-surface-container', 'text-on-surface', 'shadow-sm');
+          tabTranscript.classList.add('text-on-surface-variant');
+          panelTranscript.hidden = true;
+          panelInspector.hidden = false;
+        } else {
+          tabTranscript.classList.add('bg-surface-container', 'text-on-surface', 'shadow-sm');
+          tabTranscript.classList.remove('text-on-surface-variant');
+          tabInspector.classList.remove('bg-surface-container', 'text-on-surface', 'shadow-sm');
+          tabInspector.classList.add('text-on-surface-variant');
+          panelInspector.hidden = true;
+          panelTranscript.hidden = false;
+        }
+      }
+
+      if (tabTranscript && tabInspector) {
+        tabTranscript.addEventListener('click', function () { selectTab('transcript'); });
+        tabInspector.addEventListener('click', function () { selectTab('inspector'); });
+      }
+      if (miniLink) {
+        miniLink.addEventListener('click', function () { selectTab('inspector'); });
+      }
+      if (togglePanelBtn && sidePanel && workspaceGrid && togglePanelLabel) {
+        togglePanelBtn.addEventListener('click', function () {
+          var isHidden = sidePanel.hidden;
+          sidePanel.hidden = !isHidden;
+          togglePanelBtn.setAttribute('aria-expanded', String(isHidden));
+          togglePanelLabel.textContent = isHidden ? 'Hide Panel' : 'Show Panel';
+          if (isHidden) {
+            workspaceGrid.classList.add('lg:grid-cols-[68fr_32fr]');
+          } else {
+            workspaceGrid.classList.remove('lg:grid-cols-[68fr_32fr]');
+          }
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

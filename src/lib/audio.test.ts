@@ -1,0 +1,54 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  computeNormalizedAmplitude,
+  isAccidentalShortTap,
+  MIN_RECORDING_MS,
+  pickSupportedRecorderMime,
+  smoothAmplitude,
+} from "./audio.ts";
+
+describe("CareVoice audio engine helpers", () => {
+  it("guards accidental taps strictly under 400ms", () => {
+    assert.equal(MIN_RECORDING_MS, 400);
+    assert.equal(isAccidentalShortTap(0), true);
+    assert.equal(isAccidentalShortTap(250), true);
+    assert.equal(isAccidentalShortTap(399), true);
+    assert.equal(isAccidentalShortTap(400), false);
+    assert.equal(isAccidentalShortTap(1200), false);
+    assert.equal(isAccidentalShortTap(Number.NaN), true);
+  });
+
+  it("selects supported MediaRecorder MIME in priority order", () => {
+    assert.equal(
+      pickSupportedRecorderMime((m) => m === "audio/webm;codecs=opus" || m === "audio/webm"),
+      "audio/webm;codecs=opus"
+    );
+    assert.equal(
+      pickSupportedRecorderMime((m) => m === "audio/webm" || m === "audio/mp4"),
+      "audio/webm"
+    );
+    assert.equal(
+      pickSupportedRecorderMime((m) => m === "audio/mp4"),
+      "audio/mp4"
+    );
+    assert.equal(
+      pickSupportedRecorderMime(() => false),
+      ""
+    );
+  });
+
+  it("computes and smooths normalized AnalyserNode speech amplitude", () => {
+    assert.equal(computeNormalizedAmplitude([]), 0);
+    assert.equal(computeNormalizedAmplitude([0, 0, 0]), 0);
+
+    const mid = computeNormalizedAmplitude([80, 100, 60, 40]);
+    assert.ok(mid > 0.2 && mid < 1);
+
+    const clipped = computeNormalizedAmplitude([255, 255, 255]);
+    assert.equal(clipped, 1);
+
+    const smoothed = smoothAmplitude(0, 0.8, 0.25);
+    assert.equal(Number(smoothed.toFixed(2)), 0.2);
+  });
+});

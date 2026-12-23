@@ -1,0 +1,298 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CareVoice — Post-Session Debrief &amp; Feedback</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="b8bf3ec49bfe75d2===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1F6F6B',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#185956',
+        'primary-container': '#EAF3F2',
+        'on-primary-container': '#164A47',
+        'warning': '#D97706',
+        'on-warning': '#2A2A2A',
+        'warning-container': '#FEF6E6',
+        'on-warning-container': '#92400E',
+        'success': '#1B7A5E',
+        'on-success': '#FFFFFF',
+        'success-container': '#EAF6F1',
+        'on-success-container': '#145944',
+        'defensive': '#B45348',
+        'on-defensive': '#FFFFFF',
+        'defensive-container': '#FBECE9',
+        'on-defensive-container': '#8C3B32',
+        'facilitator': '#EEF4F8',
+        'facilitator-accent': '#3B6284',
+        'facilitator-border': '#CBD8E4',
+        'on-facilitator': '#1E3A5F',
+        'surface': '#F8F7F4',
+        'surface-glow': '#F3EFE8',
+        'surface-recessed': '#F7F4EE',
+        'on-surface': '#1F2933',
+        'on-surface-variant': '#52606D',
+        'surface-container': '#FFFFFF',
+        'on-surface-container': '#1F2933',
+        'outline': '#E8E3DB',
+        'outline-recessed': '#ECE7DF',
+        'outline-variant': '#D6D0C6',
+        'scrim': '#1F2933',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Fraunces"', 'sans-serif'],
+        'headline': ['"Fraunces"', 'sans-serif'],
+        'quote': ['"Newsreader"', '"Fraunces"', 'serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-md': ['32px', { lineHeight: '40px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'display-sm': ['30px', { lineHeight: '38px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'quote-md': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-lg': ['16px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&amp;family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&amp;family=Lora:ital,wght@0,500;0,600;1,400&amp;family=Plus+Jakarta+Sans:wght@400;500&amp;display=swap" rel="stylesheet">
+  <style>
+    [hidden] { display: none !important; }
+    @keyframes softRiseIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    main > section,
+    main article {
+      animation: softRiseIn 350ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    button, a[class*="rounded-full"] {
+      transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 220ms cubic-bezier(0.22, 1, 0.36, 1), color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    button:hover:not(:disabled), a[class*="rounded-full"]:hover {
+      transform: translateY(-2px);
+    }
+    button:active:not(:disabled), a[class*="rounded-full"]:active {
+      transform: translateY(0) scale(0.98);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary-container selection:text-on-primary-container">
+  <div class="min-h-screen flex flex-col">
+    <!-- Minimal Top Header Bar -->
+    <header class="w-full border-b border-outline bg-surface-container">
+      <div class="max-w-5xl mx-auto px-page-margin h-16 flex items-center justify-between gap-gutter-md">
+        <!-- Left: CareVoice Logo -->
+        <div class="flex items-center gap-gutter-sm">
+          <div class="w-9 h-9 rounded-md bg-primary-container flex items-center justify-center text-primary" aria-hidden="true">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 12v0"></path>
+              <path d="M8 8v8"></path>
+              <path d="M12 4v16"></path>
+              <path d="M16 8v8"></path>
+              <path d="M20 12v0"></path>
+            </svg>
+          </div>
+          <span class="font-headline text-headline-md text-on-surface tracking-tight" data-design-text-token="headline-md">CareVoice</span>
+        </div>
+
+        <!-- Right: View Full Transcript Ghost Button + Practice Again Primary Button -->
+        <div class="flex items-center gap-gutter-sm sm:gap-gutter-md">
+          <button type="button" class="inline-flex items-center gap-gutter-xs px-4 py-2 rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface transition-colors duration-state-change">
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="16" y1="13" x2="8" y2="13"></line>
+              <line x1="16" y1="17" x2="8" y2="17"></line>
+            </svg>
+            <span class="font-label text-label-md" data-design-text-token="label-md">View Full Transcript</span>
+          </button>
+
+          <button type="button" class="inline-flex items-center justify-center gap-gutter-xs px-5 py-2.5 rounded-full bg-primary hover:bg-primary-hover text-on-primary shadow-sm transition-colors duration-state-change focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2" data-component-id="practice-again-btn" data-component-type="button" data-component-variant="primary">
+            <span class="font-label text-label-md" data-design-text-token="label-md">Practice Again</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Centered Content Layout (max-width ~900px) -->
+    <main class="flex-1 w-full max-w-4xl mx-auto px-page-margin py-gutter-xl flex flex-col gap-gutter-lg">
+      <!-- Top Summary Hero Card -->
+      <section class="bg-surface-container border border-outline rounded-xl shadow-sm p-8 flex flex-col gap-gutter-md" aria-labelledby="debrief-heading">
+        <div class="flex flex-col gap-gutter-sm">
+          <span class="font-label text-label-sm uppercase tracking-wider text-primary tabular-nums" data-design-text-token="label-sm">SESSION DEBRIEF • 4 MIN 12 SEC</span>
+          <h1 id="debrief-heading" class="font-headline text-display-sm text-on-surface text-balance" data-design-text-token="display-sm">
+            Thoughtful, respectful pacing
+          </h1>
+        </div>
+
+        <p class="font-body text-body-lg text-on-surface-variant text-pretty max-w-prose" data-design-text-token="body-lg">
+          You created a calm, unhurried space that helped Margaret feel heard rather than pressured. Over four minutes, her trust shifted from <span class="text-on-surface font-medium">Hesitant (4/10)</span> to <span class="text-primary font-medium">Cautiously Open (8/10)</span>.
+        </p>
+
+        <!-- Compact Memorable Moment Callout Ribbon -->
+        <div class="flex items-start gap-3 px-4 py-3 rounded-lg bg-warning-container/60 border border-outline-recessed">
+          <svg class="w-4 h-4 text-on-warning-container shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3l1.6 4.1L18 8.7l-4.4 1.6L12 14.5l-1.6-4.2L6 8.7l4.4-1.6L12 3z"></path>
+          </svg>
+          <div class="flex flex-col gap-0.5">
+            <span class="font-label text-label-sm uppercase tracking-wider text-on-warning-container" data-design-text-token="label-sm">Memorable Moment • Trust +2</span>
+            <p class="font-body text-body-md text-on-surface text-pretty" data-design-text-token="body-md">
+              <span class="font-quote italic">“I&#39;ll warm the towels first—we don&#39;t have to rush.”</span> — Margaret exhaled and felt genuinely heard.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Three-Column Rubric Feedback Cards -->
+      <section class="grid grid-cols-1 md:grid-cols-3 gap-gutter-lg items-stretch" aria-label="Rubric feedback">
+        <!-- Card 1: Communication -->
+        <article class="bg-surface-container border border-outline rounded-xl shadow-sm p-6 flex flex-col justify-between gap-gutter-md h-full">
+          <div class="flex flex-col gap-gutter-md">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Communication</h2>
+              <span class="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm" data-design-text-token="label-sm">
+                <span class="w-1.5 h-1.5 rounded-full bg-success" aria-hidden="true"></span>
+                Strong
+              </span>
+            </div>
+
+            <p class="font-body text-body-md text-on-surface-variant text-pretty" data-design-text-token="body-md">
+              Your calm pacing and short, clear explanations kept Margaret from feeling overwhelmed when discussing the bathroom.
+            </p>
+          </div>
+
+          <blockquote class="p-4 rounded-lg bg-surface border border-outline flex flex-col gap-gutter-xs">
+            <span class="font-label text-label-sm text-primary" data-design-text-token="label-sm">What worked</span>
+            <p class="font-quote text-body-md text-on-surface italic text-pretty" data-design-text-token="body-md">
+              “We don&#39;t have to rush at all—would you like me to warm the towels first?”
+            </p>
+          </blockquote>
+        </article>
+
+        <!-- Card 2: Consent -->
+        <article class="bg-surface-container border border-outline rounded-xl shadow-sm p-6 flex flex-col justify-between gap-gutter-md h-full">
+          <div class="flex flex-col gap-gutter-md">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Consent</h2>
+              <span class="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm" data-design-text-token="label-sm">
+                <span class="w-1.5 h-1.5 rounded-full bg-success" aria-hidden="true"></span>
+                Strong
+              </span>
+            </div>
+
+            <p class="font-body text-body-md text-on-surface-variant text-pretty" data-design-text-token="body-md">
+              You consistently asked permission before moving forward and offered small, manageable choices that respected her autonomy.
+            </p>
+          </div>
+
+          <blockquote class="p-4 rounded-lg bg-surface border border-outline flex flex-col gap-gutter-xs">
+            <span class="font-label text-label-sm text-primary" data-design-text-token="label-sm">From your transcript</span>
+            <p class="font-quote text-body-md text-on-surface italic text-pretty" data-design-text-token="body-md">
+              “Would you prefer to try a warm shower now, or start with a gentle wash here?”
+            </p>
+          </blockquote>
+        </article>
+
+        <!-- Card 3: Dignity -->
+        <article class="bg-surface-container border border-outline rounded-xl shadow-sm p-6 flex flex-col justify-between gap-gutter-md h-full">
+          <div class="flex flex-col gap-gutter-md">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Dignity</h2>
+              <span class="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm" data-design-text-token="label-sm">
+                <span class="w-1.5 h-1.5 rounded-full bg-warning" aria-hidden="true"></span>
+                Developing
+              </span>
+            </div>
+
+            <p class="font-body text-body-md text-on-surface-variant text-pretty" data-design-text-token="body-md">
+              You reassured her near the end, though validating her privacy concern earlier could ease her initial embarrassment faster.
+            </p>
+          </div>
+
+          <blockquote class="p-4 rounded-lg bg-surface border border-outline flex flex-col gap-gutter-xs">
+            <span class="font-label text-label-sm text-on-warning-container" data-design-text-token="label-sm">Opportunity to refine</span>
+            <p class="font-quote text-body-md text-on-surface italic text-pretty" data-design-text-token="body-md">
+              “I&#39;ll keep the door closed and stay just outside until you&#39;re ready for a hand.”
+            </p>
+          </blockquote>
+        </article>
+      </section>
+
+      <!-- Bottom Supportive Takeaway Strip -->
+      <section class="bg-primary-container border border-outline rounded-xl p-6 flex items-start gap-gutter-md" aria-label="Key takeaway">
+        <div class="w-10 h-10 rounded-full bg-surface-container border border-outline flex items-center justify-center text-primary shrink-0" aria-hidden="true">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"></path>
+            <path d="M9 18h6"></path>
+            <path d="M10 22h4"></path>
+          </svg>
+        </div>
+        <p class="font-body text-body-lg text-on-primary-container text-pretty" data-design-text-token="body-lg">
+          <span class="font-semibold">Key Takeaway for Next Time:</span> Offering a smaller first step—like washing hands and face with a warm cloth—often builds enough comfort for consent.
+        </p>
+      </section>
+
+      <!-- Subtle Footer Note -->
+      <footer class="pt-1 pb-4 text-center">
+        <p class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">
+          Fictional AI training prototype • Feedback is for practice reflection and does not replace trainer assessment.
+        </p>
+      </footer>
+    </main>
+  </div>
+
+
+</body></html>

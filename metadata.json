@@ -1,0 +1,6 @@
+{
+  "name": "CareVoice",
+  "description": "Calm voice-first aged-care communication training simulation with live resident roleplay, trust tracking, and reflective debrief feedback.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

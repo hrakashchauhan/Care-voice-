@@ -1,0 +1,411 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CareVoice — Speaking with Margaret</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="b8bf3ec49bfe75d2===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1F6F6B',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#185956',
+        'primary-container': '#EAF3F2',
+        'on-primary-container': '#164A47',
+        'warning': '#D97706',
+        'on-warning': '#2A2A2A',
+        'warning-container': '#FEF6E6',
+        'on-warning-container': '#92400E',
+        'success': '#1B7A5E',
+        'on-success': '#FFFFFF',
+        'success-container': '#EAF6F1',
+        'on-success-container': '#145944',
+        'defensive': '#B45348',
+        'on-defensive': '#FFFFFF',
+        'defensive-container': '#FBECE9',
+        'on-defensive-container': '#8C3B32',
+        'facilitator': '#EEF4F8',
+        'facilitator-accent': '#3B6284',
+        'facilitator-border': '#CBD8E4',
+        'on-facilitator': '#1E3A5F',
+        'surface': '#F8F7F4',
+        'surface-glow': '#F3EFE8',
+        'surface-recessed': '#F7F4EE',
+        'on-surface': '#1F2933',
+        'on-surface-variant': '#52606D',
+        'surface-container': '#FFFFFF',
+        'on-surface-container': '#1F2933',
+        'outline': '#E8E3DB',
+        'outline-recessed': '#ECE7DF',
+        'outline-variant': '#D6D0C6',
+        'scrim': '#1F2933',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Fraunces"', 'sans-serif'],
+        'headline': ['"Fraunces"', 'sans-serif'],
+        'quote': ['"Newsreader"', '"Fraunces"', 'serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-md': ['32px', { lineHeight: '40px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'display-sm': ['30px', { lineHeight: '38px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'quote-md': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-lg': ['16px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&amp;family=Fraunces:opsz,wght@9..144,400;9..144,500&amp;family=Plus+Jakarta+Sans:wght@400;500&amp;display=swap" rel="stylesheet">
+  <style>
+    [hidden] { display: none !important; }
+    .carevoice-canvas {
+      background-color: #F8F7F4;
+      background-image:
+        radial-gradient(rgba(31, 41, 51, 0.018) 1px, transparent 1px),
+        radial-gradient(circle at 50% 35%, #F3EFE8 0%, #F8F7F4 72%);
+      background-size: 20px 20px, 100% 100%;
+    }
+    .hairline-stone {
+      border-color: #E7E2DA;
+    }
+    .carevoice-card {
+      border: 1px solid #E7E2DA;
+      box-shadow: 0 2px 8px rgba(31, 41, 51, 0.025), 0 20px 48px -16px rgba(45, 64, 62, 0.07);
+      animation: softRiseIn 350ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 300ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .hero-card-width {
+      max-width: 760px;
+    }
+    .margaret-avatar {
+      width: 76px;
+      height: 76px;
+      box-shadow: 0 0 0 3px #FFFFFF, 0 8px 22px -4px rgba(31, 111, 107, 0.18);
+    }
+    .cta-teal-glow {
+      box-shadow: 0 10px 24px -6px rgba(31, 111, 107, 0.32), 0 2px 6px rgba(31, 111, 107, 0.12);
+      transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1), background-color 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .cta-teal-glow:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 14px 30px -6px rgba(31, 111, 107, 0.4), 0 4px 10px rgba(31, 111, 107, 0.16);
+    }
+    .cta-teal-glow:active {
+      transform: scale(0.98);
+    }
+    @keyframes softRiseIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes voiceBar {
+      0%, 100% { transform: scaleY(0.35); }
+      50% { transform: scaleY(1); }
+    }
+    .level-bar {
+      transform-origin: bottom;
+      animation: voiceBar 1.2s ease-in-out infinite;
+    }
+    .level-bar-1 { animation-delay: 0s; }
+    .level-bar-2 { animation-delay: 0.15s; }
+    .level-bar-3 { animation-delay: 0.3s; }
+    .level-bar-4 { animation-delay: 0.45s; }
+    .level-bar-5 { animation-delay: 0.6s; }
+    .level-bar-6 { animation-delay: 0.25s; }
+    @media (prefers-reduced-motion: reduce) {
+      .level-bar, .carevoice-card { animation: none !important; }
+      .cta-teal-glow, .carevoice-card { transition: none !important; }
+    }
+    .portrait-ring-calibrated {
+      box-shadow: 0 0 0 3px #FFFFFF, 0 8px 20px -6px rgba(31, 41, 51, 0.12);
+    }
+  </style>
+</head>
+<body class="carevoice-canvas bg-surface text-on-surface font-body antialiased selection:bg-primary-container selection:text-on-primary-container">
+  <div class="min-h-screen flex flex-col">
+    <!-- Minimal Top Header Bar -->
+    <header class="w-full border-b hairline-stone bg-surface-container">
+      <div class="max-w-5xl mx-auto px-page-margin h-16 flex items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-sm">
+          <div class="w-9 h-9 rounded-md bg-primary-container flex items-center justify-center text-primary" aria-hidden="true">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 12v0"></path>
+              <path d="M8 8v8"></path>
+              <path d="M12 4v16"></path>
+              <path d="M16 8v8"></path>
+              <path d="M20 12v0"></path>
+            </svg>
+          </div>
+          <span class="font-headline text-headline-md text-on-surface tracking-tight" data-design-text-token="headline-md">CareVoice</span>
+        </div>
+
+        <div class="hidden sm:inline-flex items-center gap-gutter-xs px-3 py-1.5 rounded-full bg-surface border hairline-stone">
+          <span class="w-1.5 h-1.5 rounded-full bg-primary" aria-hidden="true"></span>
+          <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Fictional Training Simulation</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Centered Single-Column Main Content (65% Calm Space / 35% Content) -->
+    <main class="flex-1 flex flex-col items-center justify-center px-page-margin py-10 gap-gutter-md">
+      <section class="w-full hero-card-width bg-surface-container rounded-xl carevoice-card p-8 sm:p-10 flex flex-col gap-gutter-lg" aria-labelledby="scenario-heading">
+        <!-- 1. Eyebrow & Heading + Switch Scenario Pill -->
+        <div class="flex flex-col gap-gutter-xs">
+          <span class="font-label text-label-sm uppercase tracking-wider text-primary" data-design-text-token="label-sm">AGED-CARE SIMULATION</span>
+          <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <h1 id="scenario-heading" class="font-headline text-display-sm tracking-tight text-on-surface text-balance" data-design-text-token="display-sm">Speaking with Margaret</h1>
+            <button type="button" id="switch-scenario-btn" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-surface-recessed hover:bg-primary-container/60 border hairline-stone text-primary font-label text-label-sm transition-colors duration-state-change focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2" data-design-text-token="label-sm">
+              <span>Switch Scenario</span>
+              <span aria-hidden="true">▾</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 2. Margaret Portrait Strip -->
+        <div class="flex flex-col sm:flex-row sm:items-center gap-gutter-md p-4 sm:p-5 rounded-lg bg-surface-recessed border hairline-stone">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrBhL_nGxL2wum3IH4GOOLg9y7nL_Wtn86MFlAJS-qzic-NYtaAHgafjCmf5OD7lWEnVOHAkchGYnSp-mpdfW-8Fxnpp0GIlIf_NyidStHzLuM2LjsW4aYx1uc0ouDop13y5rtnF4Ig3o3VHacPmkKB-7wHCirGvn9V_HB3WymTYvXLBx5R51i4ByXmWZIGJ2XFsxliGm3ZpZOF4xR832-6VQCBNMgUWtS0bkDjsbmIiZMrL_hv0aQKf" alt="Portrait of Margaret, an 82-year-old woman with silver hair in a sage cardigan" class="margaret-avatar rounded-full object-cover shrink-0" data-stitch-original-src="0850bad68d53e2d9===../../images/margaret_avatar.jpg">
+          <div class="flex flex-col gap-gutter-sm">
+            <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Room 204 • Morning Shower</span>
+            <div class="flex flex-wrap items-center gap-gutter-xs">
+              <span class="inline-flex items-center px-3 py-1 rounded-full bg-surface-container border hairline-stone font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Age 82</span>
+              <span class="inline-flex items-center px-3 py-1 rounded-full bg-surface-container border hairline-stone font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Mild Memory Loss</span>
+              <span class="inline-flex items-center px-3 py-1 rounded-full bg-warning-container border hairline-stone font-label text-label-sm text-on-warning-container" data-design-text-token="label-sm">Cold &amp; Hesitant</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. Single 1-Line Scenario Prompt -->
+        <p class="font-body text-body-lg text-on-surface-variant" data-design-text-token="body-lg">
+          Support Margaret through a morning shower with patience and dignity.
+        </p>
+
+        <!-- 4. Three Compact Goal Pills (Communication • Consent • Dignity) -->
+        <div class="grid grid-cols-3 gap-gutter-sm" role="list" aria-label="Session focus goals">
+          <div role="listitem" class="flex items-center justify-center gap-2 px-3 py-2.5 rounded-full bg-primary-container/55 border hairline-stone">
+            <svg class="w-4 h-4 text-primary shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+            </svg>
+            <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md">Communication</span>
+          </div>
+          <div role="listitem" class="flex items-center justify-center gap-2 px-3 py-2.5 rounded-full bg-primary-container/55 border hairline-stone">
+            <svg class="w-4 h-4 text-primary shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 6 9 17l-5-5"></path>
+            </svg>
+            <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md">Consent</span>
+          </div>
+          <div role="listitem" class="flex items-center justify-center gap-2 px-3 py-2.5 rounded-full bg-primary-container/55 border hairline-stone">
+            <svg class="w-4 h-4 text-primary shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 21s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.5-7 10-7 10z"></path>
+            </svg>
+            <span class="font-label text-label-md text-on-surface" data-design-text-token="label-md">Dignity</span>
+          </div>
+        </div>
+
+        <!-- 5. Compact Mic-Ready Bar -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md px-5 py-3 rounded-full bg-surface-recessed border hairline-stone">
+          <div class="flex items-center gap-gutter-md">
+            <div class="flex items-center gap-gutter-sm">
+              <span id="mic-dot" class="w-2.5 h-2.5 rounded-full bg-success shrink-0" aria-hidden="true"></span>
+              <span id="mic-status-label" class="font-label text-label-md text-on-surface" data-design-text-token="label-md">Microphone Ready</span>
+            </div>
+
+            <div id="audio-level-bars" class="flex items-end gap-1 h-5 px-2.5 py-1 rounded-full bg-surface-container border hairline-stone" aria-label="Live audio level indicator">
+              <span class="level-bar level-bar-1 w-1 h-3 rounded-full bg-success"></span>
+              <span class="level-bar level-bar-2 w-1 h-3.5 rounded-full bg-success"></span>
+              <span class="level-bar level-bar-3 w-1 h-2.5 rounded-full bg-success"></span>
+              <span class="level-bar level-bar-4 w-1 h-3.5 rounded-full bg-success"></span>
+              <span class="level-bar level-bar-5 w-1 h-2 rounded-full bg-success"></span>
+              <span class="level-bar level-bar-6 w-1 h-3 rounded-full bg-success"></span>
+            </div>
+          </div>
+
+          <button type="button" id="fallback-toggle" class="font-label text-label-sm text-primary hover:text-primary-hover underline underline-offset-4 text-left sm:text-right transition-colors duration-state-change" data-design-text-token="label-sm">
+            Switch to text fallback
+          </button>
+        </div>
+
+        <!-- 6. Primary CTA Row + Collapsed Options & Guide Toggle -->
+        <div class="pt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md">
+          <button type="button" id="start-cta" class="w-full sm:w-auto inline-flex items-center justify-center gap-gutter-sm px-8 py-4 rounded-full bg-primary hover:bg-primary-hover text-on-primary cta-teal-glow transition-colors duration-state-change focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2" data-component-id="primary-cta" data-component-type="button" data-component-variant="primary">
+            <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+              <line x1="12" y1="19" x2="12" y2="22"></line>
+            </svg>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Start Voice Conversation</span>
+          </button>
+
+          <button type="button" id="options-guide-toggle" aria-expanded="false" aria-controls="options-guide-drawer" class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-surface-recessed hover:bg-primary-container/50 border hairline-stone text-on-surface-variant hover:text-on-surface font-label text-label-sm transition-colors duration-state-change focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2" data-design-text-token="label-sm">
+            <span>Options &amp; Guide</span>
+            <span id="options-guide-chevron" aria-hidden="true">▾</span>
+          </button>
+        </div>
+
+        <!-- Collapsed Drawer: Student Role & How It Works (Hidden by Default) -->
+        <div id="options-guide-drawer" class="pt-4 border-t hairline-stone flex flex-col gap-gutter-md" hidden>
+          <!-- Compact Student Role Selector -->
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm px-4 py-2.5 rounded-lg bg-surface-recessed border hairline-stone">
+            <span id="practice-perspective-label" class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">
+              Student Role (privacy cues):
+            </span>
+            <div class="inline-flex items-center p-1 rounded-full bg-surface-recessed border hairline-stone shrink-0 self-start sm:self-auto" role="radiogroup" aria-labelledby="practice-perspective-label">
+              <button type="button" role="radio" aria-checked="true" data-role-option="female" class="role-pill px-3 py-1 rounded-full font-label text-label-sm bg-surface-container text-primary border hairline-stone shadow-sm transition-all duration-state-change" data-design-text-token="label-sm">
+                Female Student
+              </button>
+              <button type="button" role="radio" aria-checked="false" data-role-option="male" class="role-pill px-3 py-1 rounded-full font-label text-label-sm text-on-surface-variant hover:text-on-surface border border-transparent transition-all duration-state-change" data-design-text-token="label-sm">
+                Male Student
+              </button>
+              <button type="button" role="radio" aria-checked="false" data-role-option="unspecified" class="role-pill px-3 py-1 rounded-full font-label text-label-sm text-on-surface-variant hover:text-on-surface border border-transparent transition-all duration-state-change" data-design-text-token="label-sm">
+                Prefer not to specify
+              </button>
+            </div>
+          </div>
+
+          <!-- Compact 4-Step Visual Micro-Guide -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-gutter-sm" role="list" aria-label="How CareVoice works">
+            <div role="listitem" class="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-surface-recessed border hairline-stone">
+              <svg class="w-4 h-4 text-primary shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M8 8v8"></path>
+                <path d="M12 5v14"></path>
+                <path d="M16 8v8"></path>
+              </svg>
+              <span class="font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Speak Naturally</span>
+            </div>
+            <div role="listitem" class="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-surface-recessed border hairline-stone">
+              <svg class="w-4 h-4 text-on-warning-container shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9"></circle>
+                <circle cx="12" cy="12" r="4"></circle>
+              </svg>
+              <span class="font-label text-label-sm text-on-surface" data-design-text-token="label-sm">4 Mood Levels</span>
+            </div>
+            <div role="listitem" class="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-surface-recessed border hairline-stone">
+              <svg class="w-4 h-4 text-facilitator-accent shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+              </svg>
+              <span class="font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Safety Guardrail</span>
+            </div>
+            <div role="listitem" class="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-surface-recessed border hairline-stone">
+              <svg class="w-4 h-4 text-on-success-container shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="4" y="3" width="16" height="18" rx="2"></rect>
+                <path d="M8 9h8"></path>
+                <path d="M8 14h5"></path>
+              </svg>
+              <span class="font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Instant Debrief</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Quiet Bottom Footer Caption -->
+      <footer class="text-center">
+        <p class="font-label text-label-sm text-on-surface-variant tabular-nums" data-design-text-token="label-sm">
+          Est. 3–5 min • Audio stays session-local
+        </p>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var toggleBtn = document.getElementById('fallback-toggle');
+      var micStatus = document.getElementById('mic-status-label');
+      var micDot = document.getElementById('mic-dot');
+      var levelBars = document.getElementById('audio-level-bars');
+      var isTextFallback = false;
+
+      if (toggleBtn && micStatus && micDot && levelBars) {
+        toggleBtn.addEventListener('click', function () {
+          isTextFallback = !isTextFallback;
+          if (isTextFallback) {
+            micStatus.textContent = 'Text Fallback Selected';
+            micDot.classList.remove('bg-success');
+            micDot.classList.add('bg-warning');
+            levelBars.hidden = true;
+            toggleBtn.textContent = 'Use microphone instead';
+          } else {
+            micStatus.textContent = 'Microphone Ready';
+            micDot.classList.remove('bg-warning');
+            micDot.classList.add('bg-success');
+            levelBars.hidden = false;
+            toggleBtn.textContent = 'Switch to text fallback';
+          }
+        });
+      }
+
+      var drawerToggle = document.getElementById('options-guide-toggle');
+      var drawer = document.getElementById('options-guide-drawer');
+      var chevron = document.getElementById('options-guide-chevron');
+      if (drawerToggle && drawer && chevron) {
+        drawerToggle.addEventListener('click', function () {
+          var isOpen = !drawer.hidden;
+          drawer.hidden = isOpen;
+          drawerToggle.setAttribute('aria-expanded', String(!isOpen));
+          chevron.textContent = isOpen ? '▾' : '▴';
+        });
+      }
+
+      var rolePills = document.querySelectorAll('.role-pill');
+      var activeClasses = ['bg-surface-container', 'text-primary', 'hairline-stone', 'shadow-sm'];
+      var inactiveClasses = ['text-on-surface-variant', 'hover:text-on-surface', 'border-transparent'];
+
+      rolePills.forEach(function (pill) {
+        pill.addEventListener('click', function () {
+          rolePills.forEach(function (btn) {
+            btn.setAttribute('aria-checked', 'false');
+            activeClasses.forEach(function (c) { btn.classList.remove(c); });
+            inactiveClasses.forEach(function (c) { btn.classList.add(c); });
+          });
+          pill.setAttribute('aria-checked', 'true');
+          inactiveClasses.forEach(function (c) { pill.classList.remove(c); });
+          activeClasses.forEach(function (c) { pill.classList.add(c); });
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

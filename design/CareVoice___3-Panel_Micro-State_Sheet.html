@@ -1,0 +1,503 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CareVoice — 3-Panel Micro-State Sheet</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="b8bf3ec49bfe75d2===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1F6F6B',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#185956',
+        'primary-container': '#EAF3F2',
+        'on-primary-container': '#164A47',
+        'warning': '#D97706',
+        'on-warning': '#2A2A2A',
+        'warning-container': '#FEF6E6',
+        'on-warning-container': '#92400E',
+        'success': '#1B7A5E',
+        'on-success': '#FFFFFF',
+        'success-container': '#EAF6F1',
+        'on-success-container': '#145944',
+        'defensive': '#B45348',
+        'on-defensive': '#FFFFFF',
+        'defensive-container': '#FBECE9',
+        'on-defensive-container': '#8C3B32',
+        'facilitator': '#EEF4F8',
+        'facilitator-accent': '#3B6284',
+        'facilitator-border': '#CBD8E4',
+        'on-facilitator': '#1E3A5F',
+        'surface': '#F8F7F4',
+        'surface-glow': '#F3EFE8',
+        'surface-recessed': '#F7F4EE',
+        'on-surface': '#1F2933',
+        'on-surface-variant': '#52606D',
+        'surface-container': '#FFFFFF',
+        'on-surface-container': '#1F2933',
+        'outline': '#E8E3DB',
+        'outline-recessed': '#ECE7DF',
+        'outline-variant': '#D6D0C6',
+        'scrim': '#1F2933',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Fraunces"', 'sans-serif'],
+        'headline': ['"Fraunces"', 'sans-serif'],
+        'quote': ['"Newsreader"', '"Fraunces"', 'serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-md': ['32px', { lineHeight: '40px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'display-sm': ['30px', { lineHeight: '38px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'quote-md': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-lg': ['16px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&amp;family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&amp;family=Plus+Jakarta+Sans:wght@400;500&amp;display=swap" rel="stylesheet">
+  <style>
+    [hidden] { display: none !important; }
+    .carevoice-canvas {
+      background-color: #F8F7F4;
+      background-image:
+        radial-gradient(rgba(31, 41, 51, 0.018) 1px, transparent 1px),
+        radial-gradient(circle at 50% 35%, #F3EFE8 0%, #F8F7F4 72%);
+      background-size: 20px 20px, 100% 100%;
+    }
+    .hairline-stone {
+      border-color: #E7E2DA;
+    }
+    .carevoice-card {
+      border: 1px solid #E7E2DA;
+      box-shadow: 0 2px 8px rgba(31, 41, 51, 0.025), 0 18px 42px -14px rgba(45, 64, 62, 0.07);
+    }
+    .portrait-bezel {
+      box-shadow:
+        0 0 0 3px #FFFFFF,
+        0 0 0 5px rgba(255, 255, 255, 0.72),
+        0 10px 24px -8px rgba(31, 111, 107, 0.18);
+    }
+    /* State A: Orbiting Sage Shimmer */
+    @keyframes sageOrbit {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .orbit-sage-shimmer {
+      background: conic-gradient(
+        from 0deg,
+        rgba(31, 111, 107, 0.42) 0deg,
+        rgba(234, 243, 242, 0.9) 95deg,
+        rgba(31, 111, 107, 0.08) 210deg,
+        rgba(31, 111, 107, 0.42) 360deg
+      );
+      animation: sageOrbit 5.5s linear infinite;
+    }
+    .sage-ambient-aura {
+      background: radial-gradient(circle, rgba(31, 111, 107, 0.12) 0%, rgba(234, 243, 242, 0.4) 50%, transparent 74%);
+    }
+    .amber-ambient-aura {
+      background: radial-gradient(circle, rgba(217, 119, 6, 0.1) 0%, rgba(243, 239, 232, 0.42) 52%, transparent 74%);
+    }
+    /* State A: 3 Soft Pulsing Linen Dots */
+    @keyframes linenDotPulse {
+      0%, 80%, 100% { opacity: 0.35; transform: scale(0.85); }
+      40% { opacity: 1; transform: scale(1.1); }
+    }
+    .thinking-dot-1 { animation: linenDotPulse 1.5s ease-in-out infinite 0s; }
+    .thinking-dot-2 { animation: linenDotPulse 1.5s ease-in-out infinite 0.22s; }
+    .thinking-dot-3 { animation: linenDotPulse 1.5s ease-in-out infinite 0.44s; }
+
+    /* State A: Disabled Frosted Mic */
+    .mic-frosted-disabled {
+      background: rgba(255, 255, 255, 0.72);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid #E7E2DA;
+      box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.8), 0 4px 12px -4px rgba(31, 41, 51, 0.06);
+    }
+    /* State C: Active Mic */
+    .mic-btn-compact {
+      background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(0, 0, 0, 0.05) 100%);
+      box-shadow:
+        inset 0 1px 1px rgba(255, 255, 255, 0.35),
+        0 0 0 5px rgba(31, 111, 107, 0.12),
+        0 8px 18px -6px rgba(31, 111, 107, 0.34);
+    }
+    /* State C: Equalizer ticks */
+    @keyframes waveTick {
+      0%, 100% { transform: scaleY(0.45); opacity: 0.55; }
+      50% { transform: scaleY(1); opacity: 1; }
+    }
+    .tick-1 { animation: waveTick 1.3s ease-in-out infinite 0s; }
+    .tick-2 { animation: waveTick 1.3s ease-in-out infinite 0.2s; }
+    .tick-3 { animation: waveTick 1.3s ease-in-out infinite 0.4s; }
+
+    .mini-quote-text {
+      font-size: 16px;
+      line-height: 1.48;
+      font-style: italic;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+    .portrait-ring-calibrated {
+      box-shadow: 0 0 0 3px #FFFFFF, 0 8px 20px -6px rgba(31, 41, 51, 0.12);
+    }
+  </style>
+</head>
+<body class="carevoice-canvas bg-surface text-on-surface font-body antialiased selection:bg-primary-container selection:text-on-primary-container">
+  <div class="min-h-screen flex flex-col">
+    <!-- Minimal Top Header Bar -->
+    <header class="w-full border-b hairline-stone bg-surface-container">
+      <div class="max-w-7xl mx-auto px-page-margin h-16 flex items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-md">
+          <div class="flex items-center gap-gutter-sm">
+            <div class="w-9 h-9 rounded-md bg-primary-container flex items-center justify-center text-primary" aria-hidden="true">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 12v0"></path>
+                <path d="M8 8v8"></path>
+                <path d="M12 4v16"></path>
+                <path d="M16 8v8"></path>
+                <path d="M20 12v0"></path>
+              </svg>
+            </div>
+            <span class="font-headline text-headline-md text-on-surface tracking-tight" data-design-text-token="headline-md">CareVoice</span>
+          </div>
+          <span class="text-outline-variant" aria-hidden="true">/</span>
+          <span class="font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">Transitional &amp; Edge Micro-States</span>
+        </div>
+
+        <div class="hidden sm:inline-flex items-center gap-gutter-xs px-3.5 py-1.5 rounded-full bg-surface border hairline-stone">
+          <span class="w-1.5 h-1.5 rounded-full bg-primary" aria-hidden="true"></span>
+          <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">3 Voice Studio States • Calm Continuity</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 w-full max-w-7xl mx-auto px-page-margin py-gutter-xl flex flex-col gap-gutter-lg">
+      <!-- Intro Header -->
+      <section class="flex flex-col sm:flex-row sm:items-end justify-between gap-gutter-md">
+        <div class="flex flex-col gap-1.5 max-w-2xl">
+          <span class="font-label text-label-sm uppercase tracking-wider text-primary" data-design-text-token="label-sm">MICRO-STATE SPECIFICATION • RESPONSIVE CALM</span>
+          <h1 class="font-headline text-display-sm text-on-surface tracking-tight" data-design-text-token="display-sm">
+            Transitional &amp; Edge-Case States
+          </h1>
+          <p class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">
+            Every processing pause, mic permission block, or slow connection stays warm and intentional—zero jarring error boxes or frozen screens.
+          </p>
+        </div>
+
+        <div class="inline-flex items-center gap-gutter-xs px-4 py-2 rounded-full bg-surface-container border hairline-stone shrink-0">
+          <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Zero-Jank Continuity • Room 204</span>
+        </div>
+      </section>
+
+      <!-- 3-Panel Micro-State Grid -->
+      <section class="grid grid-cols-1 lg:grid-cols-3 gap-gutter-lg items-stretch" aria-label="Voice studio micro-states">
+        <!-- STATE A: Margaret is Thinking / Gathering Her Thoughts -->
+        <article class="bg-surface-container rounded-xl carevoice-card p-6 flex flex-col gap-gutter-md h-full">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-label text-label-sm uppercase tracking-wider text-primary" data-design-text-token="label-sm">STATE A</span>
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-container border hairline-stone font-label text-label-sm text-on-primary-container tabular-nums" data-design-text-token="label-sm">
+              1–2s Processing
+            </span>
+          </div>
+
+          <div class="flex flex-col gap-1">
+            <h2 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Margaret is Thinking</h2>
+            <p class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">
+              Orbiting sage shimmer, pulsing linen dots, and a frosted mic lock prevent double-submits.
+            </p>
+          </div>
+
+          <!-- Mini Studio Preview: State A -->
+          <div class="flex-1 rounded-lg bg-surface-recessed border hairline-stone p-5 flex flex-col items-center justify-between gap-5">
+            <!-- Top Mood Pill -->
+            <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container border hairline-stone">
+              <span class="w-2 h-2 rounded-full bg-primary" aria-hidden="true"></span>
+              <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Gathering her thoughts</span>
+            </div>
+
+            <!-- Portrait with Orbiting Sage Shimmer -->
+            <div class="relative flex items-center justify-center w-36 h-36">
+              <div class="absolute inset-0 rounded-full sage-ambient-aura" aria-hidden="true"></div>
+              <div class="relative w-28 h-28 rounded-full p-1 orbit-sage-shimmer flex items-center justify-center">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrCn82Y_zz-TooZwtyinD8oiyvUZ4HIxgAMF01jG-027XBsTt5B5bs6lxxgkFSwDZpp7bDcmloAD0h2axt58K2V92vcwW0awETmYUyd_QmYgLhxa8S0iDh5qHl9l9AITkrLtdUi1AfklGTKA3bAKs0bIOTcPlzgxH7-6uJrcNWgNxwno_rSRk790JYe7DjlF6ZccA7LlRB7qpcDux_GqrCVUvePn2Jv6kTa-ZMObiZxT0bhrLZUX3Jc-8cQKnXn4CMI-pA" alt="Margaret thoughtfully pausing before responding" class="w-full h-full rounded-full object-cover portrait-bezel" data-stitch-original-src="f77e99239df83da8===../../images/margaret_level2_hesitant.jpg">
+              </div>
+            </div>
+
+            <!-- Crossfaded Thinking Caption Box -->
+            <div class="w-full rounded-lg bg-surface-container border hairline-stone px-4 py-3.5 flex items-center justify-center gap-3">
+              <div class="flex items-center gap-1.5" aria-hidden="true">
+                <span class="w-2 h-2 rounded-full bg-outline-variant thinking-dot-1"></span>
+                <span class="w-2 h-2 rounded-full bg-outline-variant thinking-dot-2"></span>
+                <span class="w-2 h-2 rounded-full bg-outline-variant thinking-dot-3"></span>
+              </div>
+              <span class="font-body text-body-md italic text-on-surface-variant" data-design-text-token="body-md">
+                Margaret is thinking...
+              </span>
+            </div>
+
+            <!-- Soft Disabled Frosted Mic Dock -->
+            <div class="flex flex-col items-center gap-2 w-full">
+              <div class="inline-flex items-center gap-3 px-3 py-2 rounded-full bg-surface-container/70 border hairline-stone">
+                <span class="px-2.5 py-1 rounded-full font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Replay</span>
+                <button type="button" disabled aria-disabled="true" aria-label="Microphone temporarily paused while Margaret is thinking" class="w-12 h-12 rounded-full mic-frosted-disabled flex items-center justify-center text-on-surface-variant cursor-not-allowed">
+                  <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                    <line x1="12" y1="19" x2="12" y2="22"></line>
+                  </svg>
+                </button>
+                <span class="px-2.5 py-1 rounded-full font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Type</span>
+              </div>
+              <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Mic locked during response</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- STATE B: Microphone Unavailable / Permission Blocked -->
+        <article class="bg-surface-container rounded-xl carevoice-card p-6 flex flex-col gap-gutter-md h-full">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-label text-label-sm uppercase tracking-wider text-on-warning-container" data-design-text-token="label-sm">STATE B</span>
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-warning-container border hairline-stone font-label text-label-sm text-on-warning-container" data-design-text-token="label-sm">
+              Mic Permission
+            </span>
+          </div>
+
+          <div class="flex flex-col gap-1">
+            <h2 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Microphone Unavailable</h2>
+            <p class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">
+              Replaces only the voice dock with a calm warm-amber banner and instant typing fallback.
+            </p>
+          </div>
+
+          <!-- Mini Studio Preview: State B -->
+          <div class="flex-1 rounded-lg bg-surface-recessed border hairline-stone p-5 flex flex-col items-center justify-between gap-5">
+            <!-- Top Mood Pill -->
+            <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-warning-container border hairline-stone">
+              <span class="w-2 h-2 rounded-full bg-warning" aria-hidden="true"></span>
+              <span class="font-label text-label-sm text-on-warning-container" data-design-text-token="label-sm">Margaret feels: Hesitant</span>
+            </div>
+
+            <!-- Portrait -->
+            <div class="relative flex items-center justify-center w-36 h-36">
+              <div class="absolute inset-0 rounded-full amber-ambient-aura" aria-hidden="true"></div>
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrCn82Y_zz-TooZwtyinD8oiyvUZ4HIxgAMF01jG-027XBsTt5B5bs6lxxgkFSwDZpp7bDcmloAD0h2axt58K2V92vcwW0awETmYUyd_QmYgLhxa8S0iDh5qHl9l9AITkrLtdUi1AfklGTKA3bAKs0bIOTcPlzgxH7-6uJrcNWgNxwno_rSRk790JYe7DjlF6ZccA7LlRB7qpcDux_GqrCVUvePn2Jv6kTa-ZMObiZxT0bhrLZUX3Jc-8cQKnXn4CMI-pA" alt="Margaret waiting patiently" class="relative w-28 h-28 rounded-full object-cover portrait-bezel" data-stitch-original-src="f77e99239df83da8===../../images/margaret_level2_hesitant.jpg">
+            </div>
+
+            <!-- Caption Box -->
+            <div class="w-full rounded-lg bg-surface-container border hairline-stone px-4 py-3 text-center">
+              <p class="font-quote mini-quote-text text-on-surface" data-design-text-token="quote-md">
+                “Oh, I really don&#39;t want a shower right now, dear. It&#39;s far too cold in there.”
+              </p>
+            </div>
+
+            <!-- Calm Warm-Amber Pill Banner Replacing Only Bottom Voice Dock -->
+            <div class="w-full flex flex-col items-center gap-2">
+              <div class="w-full rounded-xl bg-warning-container border border-warning/25 px-3.5 py-2.5 flex items-center justify-between gap-2.5 shadow-sm" role="status">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <div class="w-7 h-7 rounded-full bg-surface-container/80 flex items-center justify-center text-on-warning-container shrink-0" aria-hidden="true">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                      <line x1="2" y1="2" x2="22" y2="22"></line>
+                      <path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"></path>
+                      <path d="M5 10v2a7 7 0 0 0 12 5"></path>
+                      <path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"></path>
+                      <path d="M9 9v3a3 3 0 0 0 5.12 2.12"></path>
+                      <line x1="12" y1="19" x2="12" y2="22"></line>
+                    </svg>
+                  </div>
+                  <span class="font-label text-label-sm text-on-warning-container leading-snug" data-design-text-token="label-sm">
+                    Microphone paused — switch to typing or allow mic access
+                  </span>
+                </div>
+                <button type="button" class="px-3 py-1.5 rounded-full bg-surface-container border hairline-stone font-label text-label-sm text-on-surface hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change shrink-0" data-design-text-token="label-sm">
+                  Type Instead
+                </button>
+              </div>
+              <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Calm fallback • No alarming alerts</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- STATE C: Audio Fallback / Replay Ready -->
+        <article class="bg-surface-container rounded-xl carevoice-card p-6 flex flex-col gap-gutter-md h-full">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-label text-label-sm uppercase tracking-wider text-success" data-design-text-token="label-sm">STATE C</span>
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-success-container border hairline-stone font-label text-label-sm text-on-success-container" data-design-text-token="label-sm">
+              Playback &amp; Replay
+            </span>
+          </div>
+
+          <div class="flex flex-col gap-1">
+            <h2 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Audio Fallback &amp; Replay</h2>
+            <p class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">
+              Inline waveform progress under Margaret’s caption with one-tap pause or replay for slow links.
+            </p>
+          </div>
+
+          <!-- Mini Studio Preview: State C -->
+          <div class="flex-1 rounded-lg bg-surface-recessed border hairline-stone p-5 flex flex-col items-center justify-between gap-4">
+            <!-- Top Mood Pill -->
+            <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-warning-container border hairline-stone">
+              <span class="w-2 h-2 rounded-full bg-warning" aria-hidden="true"></span>
+              <span class="font-label text-label-sm text-on-warning-container" data-design-text-token="label-sm">Margaret feels: Hesitant</span>
+            </div>
+
+            <!-- Portrait with Live Voice Equalizer Badge -->
+            <div class="relative flex items-center justify-center w-36 h-36">
+              <div class="absolute inset-0 rounded-full sage-ambient-aura" aria-hidden="true"></div>
+              <div class="relative">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrCn82Y_zz-TooZwtyinD8oiyvUZ4HIxgAMF01jG-027XBsTt5B5bs6lxxgkFSwDZpp7bDcmloAD0h2axt58K2V92vcwW0awETmYUyd_QmYgLhxa8S0iDh5qHl9l9AITkrLtdUi1AfklGTKA3bAKs0bIOTcPlzgxH7-6uJrcNWgNxwno_rSRk790JYe7DjlF6ZccA7LlRB7qpcDux_GqrCVUvePn2Jv6kTa-ZMObiZxT0bhrLZUX3Jc-8cQKnXn4CMI-pA" alt="Margaret speaking with live audio playback" class="w-28 h-28 rounded-full object-cover portrait-bezel" data-stitch-original-src="f77e99239df83da8===../../images/margaret_level2_hesitant.jpg">
+                <div class="absolute -bottom-1 -right-1 px-2 py-1 rounded-full bg-surface-container border hairline-stone shadow-sm flex items-center gap-1" aria-hidden="true">
+                  <span class="w-0.5 h-2.5 rounded-full bg-primary tick-1"></span>
+                  <span class="w-0.5 h-3.5 rounded-full bg-primary tick-2"></span>
+                  <span class="w-0.5 h-2 rounded-full bg-primary tick-3"></span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Caption Box + Crisp Subtle Waveform Progress Bar -->
+            <div class="w-full rounded-lg bg-surface-container border hairline-stone px-4 py-3 flex flex-col gap-2.5">
+              <p class="font-quote mini-quote-text text-on-surface text-center" data-design-text-token="quote-md">
+                “Oh, I really don&#39;t want a shower right now, dear. It&#39;s far too cold in there.”
+              </p>
+
+              <!-- Subtle Waveform Progress Bar + One-Tap Pause/Replay -->
+              <div class="pt-2 border-t hairline-stone flex items-center justify-between gap-2.5">
+                <button type="button" id="audio-toggle-btn" aria-label="Pause or replay Margaret audio" class="w-7 h-7 rounded-full bg-primary-container text-primary hover:bg-primary hover:text-on-primary transition-colors duration-state-change flex items-center justify-center shrink-0">
+                  <svg id="icon-pause" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="10" y1="6" x2="10" y2="18"></line>
+                    <line x1="14" y1="6" x2="14" y2="18"></line>
+                  </svg>
+                  <svg id="icon-replay" class="w-3.5 h-3.5 hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+                    <path d="M3 3v5h5"></path>
+                  </svg>
+                </button>
+
+                <!-- Crisp Subtle Waveform Bars -->
+                <div class="flex-1 flex items-center justify-between gap-0.5 h-5" aria-hidden="true">
+                  <span class="w-1 h-2 rounded-full bg-primary"></span>
+                  <span class="w-1 h-3.5 rounded-full bg-primary"></span>
+                  <span class="w-1 h-4 rounded-full bg-primary"></span>
+                  <span class="w-1 h-2.5 rounded-full bg-primary"></span>
+                  <span class="w-1 h-5 rounded-full bg-primary"></span>
+                  <span class="w-1 h-3 rounded-full bg-primary"></span>
+                  <span class="w-1 h-4 rounded-full bg-primary"></span>
+                  <span class="w-1 h-2 rounded-full bg-primary"></span>
+                  <span class="w-1 h-3.5 rounded-full bg-primary"></span>
+                  <span class="w-1 h-4.5 rounded-full bg-primary"></span>
+                  <span class="w-1 h-3 rounded-full bg-primary"></span>
+                  <span class="w-1 h-2 rounded-full bg-outline-variant"></span>
+                  <span class="w-1 h-3.5 rounded-full bg-outline-variant"></span>
+                  <span class="w-1 h-4 rounded-full bg-outline-variant"></span>
+                  <span class="w-1 h-2.5 rounded-full bg-outline-variant"></span>
+                  <span class="w-1 h-3 rounded-full bg-outline-variant"></span>
+                  <span class="w-1 h-2 rounded-full bg-outline-variant"></span>
+                  <span class="w-1 h-1.5 rounded-full bg-outline-variant"></span>
+                </div>
+
+                <span id="audio-status-label" class="font-label text-label-sm text-on-surface-variant tabular-nums shrink-0" data-design-text-token="label-sm">
+                  0:04 / 0:07
+                </span>
+              </div>
+            </div>
+
+            <!-- Active Voice Dock -->
+            <div class="flex flex-col items-center gap-1.5 w-full">
+              <div class="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-surface-container border hairline-stone shadow-sm">
+                <span class="px-2.5 py-1 rounded-full font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Replay</span>
+                <button type="button" aria-label="Hold or click to speak" class="w-11 h-11 rounded-full bg-primary text-on-primary mic-btn-compact flex items-center justify-center">
+                  <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                    <line x1="12" y1="19" x2="12" y2="22"></line>
+                  </svg>
+                </button>
+                <span class="px-2.5 py-1 rounded-full font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Type</span>
+              </div>
+            </div>
+          </div>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var toggleBtn = document.getElementById('audio-toggle-btn');
+      var iconPause = document.getElementById('icon-pause');
+      var iconReplay = document.getElementById('icon-replay');
+      var statusLabel = document.getElementById('audio-status-label');
+      var isPlaying = true;
+      if (toggleBtn) {
+        toggleBtn.addEventListener('click', function () {
+          isPlaying = !isPlaying;
+          if (isPlaying) {
+            iconPause.classList.remove('hidden');
+            iconReplay.classList.add('hidden');
+            statusLabel.textContent = '0:04 / 0:07';
+          } else {
+            iconPause.classList.add('hidden');
+            iconReplay.classList.remove('hidden');
+            statusLabel.textContent = 'Replay';
+          }
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

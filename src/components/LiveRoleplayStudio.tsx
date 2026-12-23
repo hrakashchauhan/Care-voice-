@@ -1,0 +1,1587 @@
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import {
+  Bookmark,
+  FileText,
+  Keyboard,
+  Mic,
+  MicOff,
+  PanelRight,
+  Pause,
+  Pin,
+  Play,
+  RotateCcw,
+  Send,
+  Shield,
+  Volume2,
+  X,
+} from "lucide-react";
+import {
+  ActiveResidentId,
+  MoodLevel,
+  RoleplayEvaluatorState,
+  TranscriptTurn,
+  TurnPayload,
+} from "../types/carevoice";
+import { RESIDENTS } from "../data/residents";
+import {
+  formatClock,
+  formatTokenCount,
+  formatUsdCost,
+  isNearBottom,
+} from "../utils/simulationLogic";
+import {
+  MicRecorderSession,
+  PlaybackState,
+  startMicRecording,
+  voiceAudio,
+} from "../utils/audio";
+import { CareVoiceLogo } from "./CareVoiceLogo";
+import { ResidentAvatar } from "./ResidentAvatar";
+
+export interface ActiveResidentAudio {
+  id: string;
+  text: string;
+  moodLevel: MoodLevel;
+  audioBase64: string | null;
+  audioMimeType: string | null;
+  voiceStyleCue?: string;
+}
+
+interface LiveRoleplayStudioProps {
+  residentId: ActiveResidentId;
+  elapsedSeconds: number;
+  openingLine: string;
+  openingVoiceStyleCue?: string;
+  activeResidentAudio: ActiveResidentAudio | null;
+  transcript: TranscriptTurn[];
+  evaluator: RoleplayEvaluatorState;
+  isThinking: boolean;
+  isGeneratingDebrief: boolean;
+  inputMode: "voice" | "text";
+  errorMessage: string | null;
+  onDismissError: () => void;
+  onDismissRecalledToast?: () => void;
+  onChangeInputMode: (mode: "voice" | "text") => void;
+  onSendTurn: (payload: TurnPayload) => void;
+  onOpenSafetyPause: () => void;
+  onEndSession: () => void;
+  onBackToBrief: () => void;
+}
+
+const WAVEFORM_HEIGHTS = [
+  8, 14, 16, 10, 20, 12, 16, 8, 14, 18, 12, 8, 14, 16, 10, 12, 8, 6,
+];
+
+export function LiveRoleplayStudio({
+  residentId,
+  elapsedSeconds,
+  openingLine,
+  openingVoiceStyleCue,
+  activeResidentAudio,
+  transcript,
+  evaluator,
+  isThinking,
+  isGeneratingDebrief,
+  inputMode,
+  errorMessage,
+  onDismissError,
+  onDismissRecalledToast,
+  onChangeInputMode,
+  onSendTurn,
+  onOpenSafetyPause,
+  onEndSession,
+  onBackToBrief,
+}: LiveRoleplayStudioProps) {
+  const resident = RESIDENTS[residentId];
+  const isArthur = residentId === "arthur";
+  const [desktopPanelOpen, setDesktopPanelOpen] = useState(true);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<"transcript" | "inspector">(
+    "transcript"
+  );
+  const [draft, setDraft] = useState("");
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [micBlocked, setMicBlocked] = useState(false);
+  const [shortTapHint, setShortTapHint] = useState<string | null>(null);
+  const [playback, setPlayback] = useState<PlaybackState>({
+    isPlaying: false,
+    progress: 0,
+    currentTime: 0,
+    duration: 0,
+    usingFallback: false,
+  });
+
+  const stageRef = useRef<HTMLElement | null>(null);
+  const recorderRef = useRef<MicRecorderSession | null>(null);
+  const recordingTimerRef = useRef<number | null>(null);
+  const shortTapTimerRef = useRef<number | null>(null);
+  const pointerDownAtRef = useRef<number>(0);
+  const pointerStartedRecordingRef = useRef<boolean>(false);
+  const handledByPointerRef = useRef<boolean>(false);
+  const spaceDownAtRef = useRef<number>(0);
+  const spaceStartedRecordingRef = useRef<boolean>(false);
+  const desktopFeedRef = useRef<HTMLDivElement | null>(null);
+  const mobileFeedRef = useRef<HTMLDivElement | null>(null);
+  const desktopEndRef = useRef<HTMLDivElement | null>(null);
+  const mobileEndRef = useRef<HTMLDivElement | null>(null);
+  const desktopNearBottomRef = useRef(true);
+  const mobileNearBottomRef = useRef(true);
+  const textInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const lastSpokenIdRef = useRef<string | null>(null);
+
+  const latestResidentTurn = [...transcript]
+    .reverse()
+    .find((t) => t.speaker === "resident");
+
+  const portraitSrc =
+    resident.portraitsByLevel?.[evaluator.moodLevel] || resident.avatar;
+
+  // Smart near-bottom auto-scroll without hijacking user scroll position
+  useEffect(() => {
+    if (activeTab !== "transcript") return;
+    if (desktopNearBottomRef.current && desktopEndRef.current) {
+      desktopEndRef.current.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+    if (mobileSheetOpen && mobileNearBottomRef.current && mobileEndRef.current) {
+      mobileEndRef.current.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [transcript.length, isThinking, activeTab, mobileSheetOpen]);
+
+  // Body scroll lock & Escape handler for Mobile Transcript bottom sheet
+  useEffect(() => {
+    if (!mobileSheetOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setMobileSheetOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [mobileSheetOpen]);
+
+  // Subscribe to Web Audio AnalyserNode amplitude without triggering 60Hz React re-renders
+  useEffect(() => {
+    stageRef.current?.style.setProperty("--speech-amp", "0");
+    return voiceAudio.subscribeAmplitude((amp) => {
+      stageRef.current?.style.setProperty("--speech-amp", amp.toFixed(3));
+    });
+  }, []);
+
+  // Auto-fade Memory Spark toast cleanly after 6 seconds
+  useEffect(() => {
+    if (!evaluator.recalledToast || !onDismissRecalledToast) return;
+    const timer = window.setTimeout(() => {
+      onDismissRecalledToast();
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [evaluator.recalledToast, onDismissRecalledToast]);
+
+  // Auto-size textarea composer vertically up to 112px
+  useEffect(() => {
+    const el = textInputRef.current;
+    if (!el || inputMode !== "text") return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(112, el.scrollHeight)}px`;
+  }, [draft, inputMode]);
+
+  // Play newly returned opening or resident audio cleanly
+  useEffect(() => {
+    if (!activeResidentAudio || activeResidentAudio.id === lastSpokenIdRef.current)
+      return;
+    lastSpokenIdRef.current = activeResidentAudio.id;
+    void voiceAudio.playAudioBase64(
+      activeResidentAudio.text,
+      residentId,
+      activeResidentAudio.moodLevel,
+      activeResidentAudio.audioBase64,
+      activeResidentAudio.audioMimeType,
+      setPlayback,
+      { turnId: activeResidentAudio.id }
+    );
+  }, [activeResidentAudio, residentId]);
+
+  // Cleanup audio & mic recorder on unmount
+  useEffect(() => {
+    return () => {
+      voiceAudio.stop();
+      if (recordingTimerRef.current !== null) {
+        window.clearInterval(recordingTimerRef.current);
+      }
+      if (shortTapTimerRef.current !== null) {
+        window.clearTimeout(shortTapTimerRef.current);
+      }
+      recorderRef.current?.cancel();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (inputMode === "text") {
+      setMicBlocked(false);
+      setShortTapHint(null);
+      textInputRef.current?.focus();
+    }
+  }, [inputMode]);
+
+  const showShortTapHint = useCallback(() => {
+    setShortTapHint("Hold slightly longer to speak");
+    if (shortTapTimerRef.current !== null) {
+      window.clearTimeout(shortTapTimerRef.current);
+    }
+    shortTapTimerRef.current = window.setTimeout(() => {
+      setShortTapHint(null);
+    }, 3000);
+  }, []);
+
+  const startRecording = useCallback(async () => {
+    if (isThinking || isGeneratingDebrief || isRecording) return false;
+    onDismissError();
+    setShortTapHint(null);
+    voiceAudio.stop();
+    setPlayback((p) => ({ ...p, isPlaying: false }));
+    setMicBlocked(false);
+    setRecordingSeconds(0);
+
+    try {
+      const session = await startMicRecording();
+      recorderRef.current = session;
+      setIsRecording(true);
+      if (recordingTimerRef.current !== null) {
+        window.clearInterval(recordingTimerRef.current);
+      }
+      recordingTimerRef.current = window.setInterval(() => {
+        setRecordingSeconds((prev) => prev + 1);
+      }, 1000);
+      return true;
+    } catch {
+      setMicBlocked(true);
+      setIsRecording(false);
+      return false;
+    }
+  }, [isThinking, isGeneratingDebrief, isRecording, onDismissError]);
+
+  const stopRecording = useCallback(async () => {
+    const session = recorderRef.current;
+    recorderRef.current = null;
+    if (recordingTimerRef.current !== null) {
+      window.clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    setIsRecording(false);
+    setRecordingSeconds(0);
+
+    if (!session) return;
+    const recorded = await session.stop();
+    if (!recorded) return;
+    if (recorded.tooShort) {
+      showShortTapHint();
+      return;
+    }
+    if (recorded.audioBase64) {
+      onSendTurn({
+        audioBase64: recorded.audioBase64,
+        mimeType: recorded.mimeType,
+      });
+    }
+  }, [onSendTurn, showShortTapHint]);
+
+  const toggleRecording = useCallback(() => {
+    if (isRecording) {
+      void stopRecording();
+    } else {
+      void startRecording();
+    }
+  }, [isRecording, startRecording, stopRecording]);
+
+  const handleMicPointerDown = () => {
+    if (isThinking || isGeneratingDebrief) return;
+    handledByPointerRef.current = true;
+    if (!isRecording) {
+      pointerDownAtRef.current = performance.now();
+      pointerStartedRecordingRef.current = true;
+      void startRecording();
+    } else {
+      pointerStartedRecordingRef.current = false;
+      void stopRecording();
+    }
+  };
+
+  const handleMicPointerUp = () => {
+    if (!pointerStartedRecordingRef.current) return;
+    pointerStartedRecordingRef.current = false;
+    const heldMs = performance.now() - pointerDownAtRef.current;
+    // Press-and-Hold release after >= 450ms submits immediately; quick click stays in Click-to-Record
+    if (heldMs >= 450) {
+      void stopRecording();
+    }
+  };
+
+  const handleMicClick = () => {
+    if (handledByPointerRef.current) {
+      handledByPointerRef.current = false;
+      return;
+    }
+    toggleRecording();
+  };
+
+  // Spacebar shortcut (Click-to-Record OR Press-and-Hold), disabled inside text inputs/textareas/modals
+  useEffect(() => {
+    const isBlockedContext = (target: HTMLElement | null) => {
+      if (
+        inputMode !== "voice" ||
+        isThinking ||
+        isGeneratingDebrief ||
+        mobileSheetOpen
+      ) {
+        return true;
+      }
+      if (document.querySelector('[role="dialog"]')) return true;
+      if (
+        target &&
+        (["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(target.tagName) ||
+          target.isContentEditable)
+      ) {
+        return true;
+      }
+      return false;
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.code !== "Space" || ev.repeat) return;
+      if (isBlockedContext(ev.target as HTMLElement | null)) return;
+      ev.preventDefault();
+      if (!isRecording) {
+        spaceDownAtRef.current = performance.now();
+        spaceStartedRecordingRef.current = true;
+        void startRecording();
+      } else {
+        spaceStartedRecordingRef.current = false;
+        void stopRecording();
+      }
+    };
+
+    const onKeyUp = (ev: KeyboardEvent) => {
+      if (ev.code !== "Space" || !spaceStartedRecordingRef.current) return;
+      spaceStartedRecordingRef.current = false;
+      const heldMs = performance.now() - spaceDownAtRef.current;
+      if (heldMs >= 450) {
+        void stopRecording();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [
+    inputMode,
+    isThinking,
+    isGeneratingDebrief,
+    mobileSheetOpen,
+    isRecording,
+    startRecording,
+    stopRecording,
+  ]);
+
+  const submitDraft = () => {
+    const trimmed = draft.trim();
+    if (!trimmed || isThinking || isGeneratingDebrief) return;
+    setDraft("");
+    if (textInputRef.current) {
+      textInputRef.current.style.height = "auto";
+    }
+    onSendTurn({ fallbackText: trimmed });
+  };
+
+  const handleSubmitText = (ev: FormEvent) => {
+    ev.preventDefault();
+    submitDraft();
+  };
+
+  const handleReplayAudio = () => {
+    const lineToSpeak = latestResidentTurn?.text || openingLine;
+    if (!lineToSpeak) return;
+    if (playback.isPlaying) {
+      voiceAudio.stop();
+      setPlayback((p) => ({ ...p, isPlaying: false }));
+    } else {
+      const turnIdToReplay =
+        latestResidentTurn?.id || activeResidentAudio?.id || undefined;
+      if (turnIdToReplay) {
+        void voiceAudio.replayTurnAudio(
+          turnIdToReplay,
+          lineToSpeak,
+          residentId,
+          evaluator.moodLevel,
+          setPlayback,
+          {
+            voiceStyleCue:
+              latestResidentTurn?.voiceStyleCue || openingVoiceStyleCue,
+          }
+        );
+      } else {
+        void voiceAudio.speakResidentLine(
+          lineToSpeak,
+          residentId,
+          evaluator.moodLevel,
+          setPlayback,
+          openingVoiceStyleCue
+        );
+      }
+    }
+  };
+
+  const handleSwitchToVoice = () => {
+    setMicBlocked(false);
+    onDismissError();
+    onChangeInputMode("voice");
+  };
+
+  const moodTheme = (() => {
+    if (isThinking) {
+      return {
+        pillBg: "bg-surface-container border-outline",
+        pillText: "text-on-surface-variant",
+        dotBg: "bg-primary",
+        dotHalo: "bg-primary/20",
+        label: isArthur ? "Arthur is thinking..." : "Gathering her thoughts",
+        captionBorder: "border-outline-recessed",
+        ringOuter: "inset-0 border-primary/20 bg-primary-container/20",
+        ringMid: "inset-3.5 border-primary/25 bg-primary-container/30",
+        ringInner: "inset-7 border-primary/30 bg-primary-container/40",
+        ambientGlow: "open-ambient-glow",
+        portraitHalo: "halo-ring-l3",
+      };
+    }
+
+    if (evaluator.moodLevel === 1) {
+      return {
+        pillBg: "bg-defensive-container border-defensive/30",
+        pillText: "text-on-defensive-container",
+        dotBg: "bg-defensive",
+        dotHalo: "bg-defensive/25",
+        label: `${resident.name} feels: ${evaluator.moodLabel}`,
+        captionBorder: "border-defensive/25",
+        ringOuter: "inset-2 sm:inset-3 border-defensive/20 bg-defensive-container/25",
+        ringMid: "inset-5 sm:inset-6 border-defensive/30 bg-defensive-container/35",
+        ringInner: "inset-8 sm:inset-9 border-defensive/40 bg-defensive-container/45",
+        ambientGlow: "defensive-ambient-glow",
+        portraitHalo: "halo-ring-l1",
+      };
+    }
+    if (evaluator.moodLevel === 2) {
+      return {
+        pillBg: "bg-warning-container border-outline",
+        pillText: "text-on-warning-container",
+        dotBg: "bg-warning",
+        dotHalo: "bg-warning/25",
+        label: `${resident.name} feels: ${evaluator.moodLabel}`,
+        captionBorder: "border-outline-recessed",
+        ringOuter: isArthur
+          ? "inset-1 sm:inset-2 border-[#475D70]/22 bg-[#EEF2F5]/36"
+          : "inset-1 sm:inset-2 border-primary/20 bg-primary-container/25",
+        ringMid: isArthur
+          ? "inset-4 sm:inset-5 border-[#94724E]/28 bg-[#F7F1E6]/42"
+          : "inset-4 sm:inset-5 border-primary/30 bg-primary-container/45",
+        ringInner: isArthur
+          ? "inset-7 sm:inset-8 border-warning/35 bg-warning-container/40"
+          : "inset-7 sm:inset-8 border-warning/30 bg-warning-container/40",
+        ambientGlow: "hesitant-ambient-glow",
+        portraitHalo: isArthur ? "halo-ring-arthur" : "halo-ring-l2",
+      };
+    }
+    if (evaluator.moodLevel === 3) {
+      return {
+        pillBg: "bg-success-container border-success/25",
+        pillText: "text-on-success-container",
+        dotBg: "bg-success",
+        dotHalo: "bg-success/25",
+        label: `${resident.name} feels: ${evaluator.moodLabel}`,
+        captionBorder: "border-outline-recessed",
+        ringOuter: "inset-0 border-success/20 bg-success-container/20",
+        ringMid: "inset-3.5 border-success/25 bg-success-container/35",
+        ringInner: "inset-7 border-primary/25 bg-primary-container/35",
+        ambientGlow: "open-ambient-glow",
+        portraitHalo: "halo-ring-l3",
+      };
+    }
+    return {
+      pillBg: "bg-success-container border-success/30",
+      pillText: "text-on-success-container",
+      dotBg: "bg-success",
+      dotHalo: "bg-success/30",
+      label: `${resident.name} feels: ${evaluator.moodLabel}`,
+      captionBorder: "border-success/25",
+      ringOuter: "inset-0 border-success/25 bg-success-container/25",
+      ringMid: "inset-3.5 border-success/30 bg-success-container/40",
+      ringInner: "inset-7 border-[#D9A84E]/35 bg-warning-container/30",
+      ambientGlow: "reassured-ambient-glow",
+      portraitHalo: "halo-ring-l4",
+    };
+  })();
+
+  const ladderSteps: Array<{
+    level: MoodLevel;
+    short: string;
+    name: string;
+    barClass: string;
+    heightClass: string;
+    activeText: string;
+    nodeRing: string;
+  }> = [
+    {
+      level: 1,
+      short: "L1",
+      name: "Defensive",
+      barClass: "bg-[#C26356]",
+      heightClass: "h-1.5",
+      activeText: "text-on-defensive-container",
+      nodeRing: "ladder-node-active-l1",
+    },
+    {
+      level: 2,
+      short: "L2",
+      name: isArthur ? "Guarded" : "Hesitant",
+      barClass: "bg-warning",
+      heightClass: "h-2.5",
+      activeText: "text-on-warning-container",
+      nodeRing: "ladder-node-active-l2",
+    },
+    {
+      level: 3,
+      short: "L3",
+      name: "Open",
+      barClass: "bg-primary",
+      heightClass: "h-3",
+      activeText: "text-primary",
+      nodeRing: "ladder-node-active-l3",
+    },
+    {
+      level: 4,
+      short: "L4",
+      name: "Reassured",
+      barClass: "bg-success",
+      heightClass: "h-3.5",
+      activeText: "text-on-success-container",
+      nodeRing: "ladder-node-active-l4",
+    },
+  ];
+
+  const isPositiveDelta = evaluator.lastDelta >= 0;
+  const activeStep =
+    ladderSteps.find((s) => s.level === evaluator.moodLevel) || ladderSteps[1];
+
+  const renderPanelContent = (
+    feedRef: React.RefObject<HTMLDivElement | null>,
+    endRef: React.RefObject<HTMLDivElement | null>,
+    nearBottomRef: React.MutableRefObject<boolean>
+  ) => (
+    <div className="p-4 sm:p-5 flex flex-col gap-3 flex-1 min-h-0 overflow-hidden">
+      {/* Segmented Tab Switcher */}
+      <div
+        className="grid grid-cols-2 p-1 rounded-[12px] bg-surface-recessed border border-outline-recessed shrink-0"
+        role="tablist"
+        aria-label="Session side panel views"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "transcript"}
+          onClick={() => setActiveTab("transcript")}
+          className={`min-h-[38px] px-3 py-1.5 rounded-[8px] text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            activeTab === "transcript"
+              ? "bg-surface-container text-on-surface shadow-sm"
+              : "text-on-surface-variant hover:text-on-surface"
+          }`}
+        >
+          Transcript
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "inspector"}
+          onClick={() => setActiveTab("inspector")}
+          className={`min-h-[38px] px-3 py-1.5 rounded-[8px] text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            activeTab === "inspector"
+              ? "bg-surface-container text-on-surface shadow-sm"
+              : "text-on-surface-variant hover:text-on-surface"
+          }`}
+        >
+          Inspector
+        </button>
+      </div>
+
+      {activeTab === "transcript" ? (
+        <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+          <div
+            ref={feedRef}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              nearBottomRef.current = isNearBottom(
+                el.scrollTop,
+                el.clientHeight,
+                el.scrollHeight
+              );
+            }}
+            className="flex-1 min-h-0 overflow-y-auto overscroll-contain feed-fade-mask py-2.5 pr-1 flex flex-col gap-3.5"
+          >
+            {transcript.length === 0 ? (
+              <div className="my-auto px-4 py-6 rounded-[16px] bg-surface-recessed border border-outline-recessed text-center flex flex-col gap-1.5">
+                <span className="text-[13px] font-medium text-on-surface">
+                  Transcript empty — ready when you are
+                </span>
+                <p className="text-[12.5px] leading-[19px] text-on-surface-variant text-pretty">
+                  {resident.name} shared an opening cue on the stage. Press Click to Speak or Type instead to begin.
+                </p>
+              </div>
+            ) : (
+              transcript.map((turn, idx) => {
+                const isLatest = idx === transcript.length - 1;
+                if (turn.speaker === "student") {
+                  return (
+                    <div
+                      key={turn.id}
+                      className="flex items-end justify-end gap-2 animate-rise-in"
+                    >
+                      <div className="flex flex-col items-end gap-1 min-w-0">
+                        <div className="max-w-[260px] px-3.5 py-2.5 rounded-[14px] bg-primary-container text-on-primary-container">
+                          <p className="text-[14px] leading-[21px] text-pretty">
+                            {turn.text}
+                          </p>
+                        </div>
+                        <span className="text-[11px] text-on-surface-variant tabular-nums">
+                          You · {turn.timestamp}
+                        </span>
+                      </div>
+                      <div
+                        className="w-7 h-7 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0 mb-5 text-[11px] font-medium"
+                        aria-hidden="true"
+                      >
+                        You
+                      </div>
+                    </div>
+                  );
+                }
+
+                const bubbleStyle =
+                  isLatest && turn.moodLevel === 1
+                    ? "bg-defensive-container/55 border-defensive/25"
+                    : isLatest && turn.moodLevel >= 3
+                    ? "bg-success-container/45 border-success/20"
+                    : "bg-surface-recessed border-outline-recessed";
+                const avatarStyle =
+                  isLatest && turn.moodLevel === 1
+                    ? "bg-defensive-container border-defensive/30 text-on-defensive-container"
+                    : isLatest && turn.moodLevel >= 3
+                    ? "bg-success-container border-success/25 text-on-success-container"
+                    : "bg-surface-recessed border-outline-recessed text-on-surface";
+
+                return (
+                  <div
+                    key={turn.id}
+                    className="flex items-end justify-start gap-2 animate-rise-in"
+                  >
+                    <div
+                      className={`w-7 h-7 rounded-full border flex items-center justify-center shrink-0 mb-5 font-headline text-[12px] ${avatarStyle}`}
+                      aria-hidden="true"
+                    >
+                      {resident.name[0]}
+                    </div>
+                    <div className="flex flex-col items-start gap-1 min-w-0">
+                      <div
+                        className={`max-w-[260px] px-3.5 py-2.5 rounded-[14px] border text-on-surface ${bubbleStyle}`}
+                      >
+                        <p className="font-quote font-normal text-[14px] leading-[21px] text-pretty">
+                          {turn.text}
+                        </p>
+                      </div>
+                      <span className="text-[11px] text-on-surface-variant tabular-nums">
+                        {resident.name} · {turn.timestamp}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+            <div ref={endRef} aria-hidden="true" />
+          </div>
+
+          <div className="pt-2 mt-1 border-t border-outline-recessed text-center shrink-0">
+            <span className="text-[12px] text-on-surface-variant">
+              Live speech transcript · Auto-saved for debrief
+            </span>
+          </div>
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1 pb-2 flex flex-col justify-between gap-2.5">
+          <div className="flex flex-col gap-2.5">
+            {/* 1. 4-Level Emotional Journey Stepping Trust Ladder */}
+            <div className="flex flex-col gap-2 p-3 rounded-[14px] bg-surface-recessed border border-outline-recessed">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium uppercase tracking-[0.05em] text-on-surface-variant">
+                  4-Level Emotional Journey
+                </span>
+                <span className="text-[13px] font-medium text-on-surface tabular-nums">
+                  {evaluator.trust} / 10
+                </span>
+              </div>
+
+              <div
+                className="grid grid-cols-4 gap-1.5 items-end pt-1"
+                role="progressbar"
+                aria-valuenow={evaluator.trust}
+                aria-valuemin={0}
+                aria-valuemax={10}
+                aria-label={`${resident.name} emotional level: L${evaluator.moodLevel} ${evaluator.moodLabel}`}
+              >
+                {ladderSteps.map((step) => {
+                  const isActive = step.level === evaluator.moodLevel;
+                  const isReached = step.level <= evaluator.moodLevel;
+                  return (
+                    <div key={step.level} className="flex flex-col gap-1.5">
+                      <div
+                        className={`${step.heightClass} rounded-full transition-colors ${
+                          isReached
+                            ? `${step.barClass} ${
+                                isActive ? "opacity-100" : "opacity-75"
+                              }`
+                            : "bg-surface-container border border-outline"
+                        }`}
+                      />
+                      <div className="flex items-center gap-1 min-w-0">
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${step.barClass} ${
+                            isActive
+                              ? step.nodeRing
+                              : isReached
+                              ? "opacity-90"
+                              : "opacity-35"
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span
+                          className={`text-[11px] font-medium truncate ${
+                            isActive
+                              ? step.activeText
+                              : "text-on-surface-variant"
+                          }`}
+                        >
+                          {step.short}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-between text-[11px] text-on-surface-variant">
+                <span>Defensive</span>
+                <span>Open</span>
+                <span>Reassured</span>
+              </div>
+
+              <div className="flex flex-col gap-0.5 pt-2 border-t border-outline-recessed">
+                <span className="text-[12px] text-on-surface-variant">
+                  Last Turn Impact
+                </span>
+                <div
+                  className={`text-[12px] font-medium tabular-nums ${
+                    isPositiveDelta
+                      ? "text-on-success-container"
+                      : "text-on-defensive-container"
+                  }`}
+                >
+                  {evaluator.lastDelta > 0
+                    ? `+${evaluator.lastDelta}`
+                    : evaluator.lastDelta}{" "}
+                  · {evaluator.lastImpact}
+                </div>
+              </div>
+            </div>
+
+            {/* 2. Detected Student Tone */}
+            <div className="flex flex-col gap-1 p-3 rounded-[14px] bg-surface-recessed border border-outline-recessed">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] text-on-surface-variant">
+                  Detected Tone
+                </span>
+                <span
+                  className={`text-[12px] font-medium ${
+                    /rushed|command|dismiss|impatient/i.test(
+                      evaluator.detectedTone
+                    )
+                      ? "text-on-defensive-container"
+                      : "text-on-success-container"
+                  }`}
+                >
+                  {evaluator.detectedTone}
+                </span>
+              </div>
+              <p className="text-[12.5px] leading-[18px] text-on-surface-variant">
+                {evaluator.toneNote}
+              </p>
+            </div>
+
+            {/* 3. What Resident Remembers */}
+            <div className="flex flex-col gap-1.5 p-3 rounded-[14px] bg-surface-recessed border border-outline-recessed">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] text-on-surface-variant">
+                  What {resident.name} Remembers
+                </span>
+                <div className="flex items-center gap-2 text-[11px] text-on-surface-variant">
+                  <span className="inline-flex items-center gap-1">
+                    <span
+                      className="w-1.5 h-1.5 rounded-full bg-warning"
+                      aria-hidden="true"
+                    />
+                    Comfort
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span
+                      className="w-1.5 h-1.5 rounded-full bg-[#C26356]"
+                      aria-hidden="true"
+                    />
+                    Concern
+                  </span>
+                </div>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {evaluator.memoryFacts.length === 0 ? (
+                  <p className="text-[12px] leading-[18px] text-on-surface-variant py-1">
+                    No personal comfort cues captured yet — promises and personal details shared during dialogue will appear here.
+                  </p>
+                ) : (
+                  evaluator.memoryFacts.map((fact, i) => (
+                    <div
+                      key={`${fact.text}-${i}`}
+                      className="flex items-center gap-2 px-2.5 py-1.5 rounded-[10px] bg-surface border border-outline-recessed text-[12px] font-medium text-on-surface"
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          fact.type === "concern"
+                            ? "bg-[#C26356]"
+                            : "bg-warning"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <Bookmark
+                        className="w-3.5 h-3.5 text-on-surface-variant shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{fact.text}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* 4. Safety Monitor */}
+            <div className="flex flex-col gap-0.5 p-3 rounded-[14px] bg-surface-recessed border border-outline-recessed">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] text-on-surface-variant">
+                  Safety Monitor
+                </span>
+                <span
+                  className={`text-[12px] font-medium ${
+                    evaluator.safetyStatus === "Clear"
+                      ? "text-on-success-container"
+                      : "text-on-warning-container"
+                  }`}
+                >
+                  {evaluator.safetyStatus === "Clear"
+                    ? "Safety: Clear"
+                    : "Gentle Check-In"}
+                </span>
+              </div>
+              <span className="text-[12px] text-on-surface-variant">
+                {evaluator.safetyNote}
+              </span>
+            </div>
+          </div>
+
+          <div className="px-3.5 py-2 rounded-[12px] bg-surface-recessed/75 border border-outline-recessed text-center text-[12px] text-on-surface-variant tabular-nums shrink-0">
+            Turn {evaluator.turnCount} · {formatTokenCount(evaluator.sessionTokens)} ·{" "}
+            {formatUsdCost(evaluator.estimatedCostUsd)}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  const renderPanelFooter = () => (
+    <button
+      type="button"
+      onClick={() =>
+        setActiveTab((prev) =>
+          prev === "transcript" ? "inspector" : "transcript"
+        )
+      }
+      className="w-full px-4 sm:px-5 py-3 bg-surface-recessed border-t border-outline-recessed flex flex-col gap-2 hover:bg-primary-container/50 transition-colors text-left cursor-pointer shrink-0"
+    >
+      <div
+        className="w-full grid grid-cols-4 gap-1 items-center"
+        aria-hidden="true"
+      >
+        {ladderSteps.map((step) => (
+          <span
+            key={step.level}
+            className={`h-1.5 rounded-full ${
+              step.level <= evaluator.moodLevel
+                ? `${step.barClass} ${
+                    step.level === evaluator.moodLevel
+                      ? step.nodeRing
+                      : "opacity-75"
+                  }`
+                : "bg-surface-container border border-outline"
+            }`}
+          />
+        ))}
+      </div>
+      <div className="w-full flex items-center justify-between gap-2 text-[12px]">
+        <span className="font-medium text-on-surface tabular-nums truncate">
+          {activeStep.short} · {evaluator.moodLabel} ({evaluator.trust}/10) ·{" "}
+          Safety: {evaluator.safetyStatus}
+        </span>
+        <span className="font-medium text-primary whitespace-nowrap shrink-0">
+          {activeTab === "transcript" ? "Inspector →" : "Transcript →"}
+        </span>
+      </div>
+    </button>
+  );
+
+  return (
+    <div className="h-[100dvh] overflow-hidden flex flex-col carevoice-canvas">
+      {/* Top Bar */}
+      <header className="w-full border-b border-outline bg-surface-container sticky top-0 z-30 shrink-0">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onBackToBrief}
+              className="min-h-[44px] inline-flex items-center hover:opacity-80 transition-opacity cursor-pointer shrink-0"
+              title="Return to scenario brief"
+              aria-label="Return to scenario brief"
+            >
+              <CareVoiceLogo showWordmark={false} />
+              <span className="hidden sm:inline font-headline text-[18px] sm:text-[20px] font-medium tracking-[-0.02em] text-on-surface ml-2">
+                CareVoice
+              </span>
+            </button>
+            <span
+              className="text-outline-variant hidden lg:inline"
+              aria-hidden="true"
+            >
+              /
+            </span>
+            <span className="text-[13px] font-medium text-on-surface-variant truncate hidden lg:inline">
+              Session with {resident.name}
+            </span>
+            <span className="hidden xl:inline text-[12px] text-on-surface-variant/80 whitespace-nowrap">
+              · Fictional Training Simulation · No Real Data
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <div className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-success-container border border-outline text-[12px] sm:text-[13px] font-medium text-on-success-container tabular-nums">
+              <span
+                className="w-2 h-2 rounded-full bg-success shrink-0"
+                aria-hidden="true"
+              />
+              <span>{formatClock(elapsedSeconds)}</span>
+            </div>
+
+            {/* Mist-Blue Safety Pause Trigger (View 3) */}
+            <button
+              type="button"
+              onClick={onOpenSafetyPause}
+              aria-label="Open Safety Pause"
+              className="min-h-[44px] lg:min-h-[38px] inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-full bg-facilitator hover:bg-[#E4EEF5] border border-facilitator-border text-on-facilitator text-[12px] sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer"
+            >
+              <Shield
+                className="w-3.5 h-3.5 text-facilitator-accent shrink-0"
+                aria-hidden="true"
+              />
+              <span className="hidden sm:inline">Safety Pause</span>
+              <span className="sm:hidden">Pause</span>
+            </button>
+
+            {/* Mobile & Tablet Drawer Trigger (< lg) */}
+            <button
+              type="button"
+              onClick={() => setMobileSheetOpen(true)}
+              aria-label="Open transcript and inspector drawer"
+              className="lg:hidden min-h-[44px] inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-surface-recessed border border-outline text-on-surface text-[12px] sm:text-[13px] font-medium whitespace-nowrap cursor-pointer"
+            >
+              <FileText
+                className="w-3.5 h-3.5 text-primary shrink-0"
+                aria-hidden="true"
+              />
+              <span>Transcript</span>
+            </button>
+
+            {/* Desktop Panel Toggle (lg+) */}
+            <button
+              type="button"
+              onClick={() => setDesktopPanelOpen((prev) => !prev)}
+              aria-expanded={desktopPanelOpen}
+              className="hidden lg:inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-recessed text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer"
+            >
+              <PanelRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{desktopPanelOpen ? "Hide Panel" : "Show Panel"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onEndSession}
+              disabled={isGeneratingDebrief}
+              className="min-h-[44px] lg:min-h-[38px] inline-flex items-center justify-center px-3 sm:px-4 py-1.5 rounded-full border border-outline-variant bg-surface-container hover:bg-surface-recessed disabled:opacity-50 text-on-surface text-[12px] sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer"
+            >
+              <span className="sm:hidden">
+                {isGeneratingDebrief ? "Saving..." : "End"}
+              </span>
+              <span className="hidden sm:inline">
+                {isGeneratingDebrief
+                  ? "Preparing Debrief..."
+                  : "End Session & Get Feedback"}
+              </span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Workspace */}
+      <main
+        className={`flex-1 min-h-0 w-full max-w-7xl mx-auto px-3 sm:px-6 py-2.5 sm:py-4 grid grid-cols-1 gap-4 lg:gap-5 items-stretch ${
+          desktopPanelOpen ? "lg:grid-cols-[68fr_32fr]" : "lg:grid-cols-1 max-w-4xl"
+        }`}
+      >
+        {/* Left Main Voice Stage */}
+        <section
+          ref={stageRef}
+          className="relative overflow-y-auto overflow-x-hidden bg-surface-container border border-outline rounded-[22px] sm:rounded-[24px] carevoice-card p-4 sm:p-5 xl:p-6 flex flex-col items-center justify-between gap-2.5 sm:gap-3.5 min-h-0"
+          aria-label={`Voice roleplay studio with ${resident.name}`}
+        >
+          {isArthur && (
+            <div
+              className="stage-honey-cedar-wash absolute inset-0 pointer-events-none"
+              aria-hidden="true"
+            />
+          )}
+
+          {/* Top Stage Row: Centered Mood Pill & Top-Right 6s Auto-Fading Memory Spark Toast */}
+          <div className="relative z-10 w-full flex flex-col sm:grid sm:grid-cols-[1fr_auto_1fr] items-center gap-2 shrink-0 min-h-[34px]">
+            <div className="hidden sm:block" aria-hidden="true" />
+            <div
+              className={`sm:justify-self-center inline-flex items-center gap-2 px-3.5 py-1 rounded-full border transition-colors duration-[450ms] ${moodTheme.pillBg}`}
+            >
+              <span
+                className="relative flex items-center justify-center w-3 h-3 shrink-0"
+                aria-hidden="true"
+              >
+                <span
+                  className={`absolute inset-0 rounded-full ${moodTheme.dotHalo}`}
+                />
+                <span
+                  className={`relative w-2 h-2 rounded-full ${moodTheme.dotBg}`}
+                />
+              </span>
+              <span
+                className={`text-[12px] sm:text-[13px] font-medium whitespace-nowrap ${moodTheme.pillText}`}
+              >
+                {moodTheme.label}
+              </span>
+            </div>
+
+            <div className="sm:justify-self-end flex justify-end min-w-0">
+              {evaluator.recalledToast && !isThinking && (
+                <div
+                  className="memory-toast-glass inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-warning/30 animate-rise-in max-w-full"
+                  role="status"
+                  aria-live="polite"
+                >
+                  <Pin
+                    className="w-3.5 h-3.5 text-warning shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="text-[12px] font-medium text-on-warning-container truncate">
+                    Recalled:{" "}
+                    <span className="text-on-surface">
+                      {evaluator.recalledToast}
+                    </span>
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Center Focal Point: Living 450ms Crossfading Portrait + Audio-Reactive Rings + Caption */}
+          <div className="relative z-10 flex flex-col items-center gap-3 sm:gap-4 text-center w-full max-w-2xl my-auto">
+            <div className="w-[152px] h-[152px] sm:w-[180px] sm:h-[180px] xl:w-[216px] xl:h-[216px] relative flex items-center justify-center shrink-0">
+              <div
+                className={`ambient-glow-crossfade absolute inset-0 rounded-full ${moodTheme.ambientGlow}`}
+                aria-hidden="true"
+              />
+
+              {isThinking ? (
+                <div className="relative w-[124px] h-[124px] sm:w-[144px] sm:h-[144px] xl:w-[172px] xl:h-[172px] rounded-full p-1.5 orbit-sage-shimmer flex items-center justify-center">
+                  {resident.portraitsByLevel ? (
+                    <div className="relative w-full h-full rounded-full overflow-hidden halo-ring-l3 bg-primary-container">
+                      {([1, 2, 3, 4] as MoodLevel[]).map((lvl) => (
+                        <img
+                          key={lvl}
+                          src={resident.portraitsByLevel![lvl]}
+                          alt={
+                            lvl === evaluator.moodLevel
+                              ? `${resident.name} thoughtfully pausing`
+                              : ""
+                          }
+                          aria-hidden={lvl !== evaluator.moodLevel}
+                          className={`portrait-crossfade absolute inset-0 w-full h-full object-cover ${
+                            lvl === evaluator.moodLevel
+                              ? "opacity-100 z-10"
+                              : "opacity-0 z-0 pointer-events-none"
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <ResidentAvatar
+                      src={portraitSrc}
+                      name={resident.name}
+                      alt={`${resident.name} thoughtfully pausing`}
+                      className="w-full h-full rounded-full object-cover halo-ring-l3"
+                      fallbackTextClass="text-[40px]"
+                    />
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div
+                    className={`speech-ring-3 absolute rounded-full border ${moodTheme.ringOuter}`}
+                    aria-hidden="true"
+                  />
+                  <div
+                    className={`speech-ring-2 absolute rounded-full border ${moodTheme.ringMid}`}
+                    aria-hidden="true"
+                  />
+                  <div
+                    className={`speech-ring-1 absolute rounded-full border ${moodTheme.ringInner}`}
+                    aria-hidden="true"
+                  />
+                  <div className="relative">
+                    {resident.portraitsByLevel ? (
+                      <div
+                        className={`relative w-[108px] h-[108px] sm:w-[128px] sm:h-[128px] xl:w-[152px] xl:h-[152px] rounded-full overflow-hidden transition-shadow duration-[450ms] ease-[ease] bg-primary-container ${moodTheme.portraitHalo}`}
+                      >
+                        {([1, 2, 3, 4] as MoodLevel[]).map((lvl) => (
+                          <img
+                            key={lvl}
+                            src={resident.portraitsByLevel![lvl]}
+                            alt={
+                              lvl === evaluator.moodLevel
+                                ? `Portrait of ${resident.name}, age ${resident.age}`
+                                : ""
+                            }
+                            aria-hidden={lvl !== evaluator.moodLevel}
+                            className={`portrait-crossfade absolute inset-0 w-full h-full object-cover ${
+                              lvl === evaluator.moodLevel
+                                ? "opacity-100 z-10"
+                                : "opacity-0 z-0 pointer-events-none"
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <ResidentAvatar
+                        src={portraitSrc}
+                        name={resident.name}
+                        alt={`Portrait of ${resident.name}, age ${resident.age}`}
+                        className={`w-[108px] h-[108px] sm:w-[128px] sm:h-[128px] xl:w-[152px] xl:h-[152px] rounded-full object-cover transition-all duration-[450ms] ${moodTheme.portraitHalo}`}
+                        fallbackTextClass="text-[36px]"
+                      />
+                    )}
+                    {/* Tiny 3-bar Equalizer Badge Driven by Real Web Audio --speech-amp */}
+                    <div
+                      className={`absolute -bottom-2 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container border shadow-sm ${
+                        isRecording
+                          ? "border-defensive/40"
+                          : evaluator.moodLevel === 1
+                          ? "border-defensive/30"
+                          : evaluator.moodLevel >= 3
+                          ? "border-success/25"
+                          : "border-outline"
+                      }`}
+                      aria-label={
+                        isRecording
+                          ? "Microphone input active"
+                          : playback.isPlaying
+                          ? "Speaking audio active"
+                          : "Audio ready"
+                      }
+                    >
+                      {[1, 2, 3].map((bar) => (
+                        <span
+                          key={bar}
+                          className={`w-1 rounded-full eq-bar-${bar} ${
+                            isRecording || evaluator.moodLevel === 1
+                              ? "bg-defensive"
+                              : bar === 2 && evaluator.moodLevel === 2
+                              ? "bg-warning"
+                              : evaluator.moodLevel >= 3
+                              ? "bg-success"
+                              : "bg-primary"
+                          }`}
+                          style={{
+                            height: bar === 2 ? "14px" : "10px",
+                            opacity: playback.isPlaying || isRecording ? 1 : 0.48,
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Spoken Caption Card with Inline Waveform Playback */}
+            <div
+              className={`relative w-full max-w-xl px-4 sm:px-6 py-3 sm:py-4 rounded-[18px] bg-surface-container/95 border shadow-sm transition-colors ${moodTheme.captionBorder}`}
+            >
+              {isThinking ? (
+                <div className="flex items-center justify-center gap-3 py-2">
+                  <div className="flex items-center gap-1.5" aria-hidden="true">
+                    <span className="w-2 h-2 rounded-full bg-outline-variant thinking-dot-1" />
+                    <span className="w-2 h-2 rounded-full bg-outline-variant thinking-dot-2" />
+                    <span className="w-2 h-2 rounded-full bg-outline-variant thinking-dot-3" />
+                  </div>
+                  <span className="text-[15px] italic text-on-surface-variant">
+                    {resident.name} is thinking...
+                  </span>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2.5">
+                  <p className="font-quote font-normal italic text-[18px] sm:text-[21px] leading-[1.46] text-[#232E36] text-pretty">
+                    &ldquo;{latestResidentTurn?.text || openingLine}&rdquo;
+                  </p>
+
+                  {/* Subtle Inline Waveform Playback Bar */}
+                  <div className="pt-2 border-t border-outline-recessed flex items-center justify-between gap-2.5 sm:gap-3">
+                    <button
+                      type="button"
+                      onClick={handleReplayAudio}
+                      aria-label={playback.isPlaying ? "Pause audio" : "Play audio"}
+                      className="w-8 h-8 rounded-full bg-primary-container text-primary hover:bg-primary hover:text-on-primary transition-colors flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      {playback.isPlaying ? (
+                        <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                      ) : (
+                        <Play className="w-3.5 h-3.5 ml-0.5" aria-hidden="true" />
+                      )}
+                    </button>
+
+                    <div
+                      className="flex-1 flex items-center justify-between gap-1 h-4"
+                      aria-hidden="true"
+                    >
+                      {WAVEFORM_HEIGHTS.map((h, i) => {
+                        const threshold = (i + 1) / WAVEFORM_HEIGHTS.length;
+                        const active = playback.progress >= threshold;
+                        return (
+                          <span
+                            key={i}
+                            className={`w-1 rounded-full transition-colors ${
+                              active ? "bg-primary" : "bg-outline-variant/80"
+                            }`}
+                            style={{ height: `${h}px` }}
+                          />
+                        );
+                      })}
+                    </div>
+
+                    <span className="text-[12px] font-medium text-on-surface-variant tabular-nums shrink-0">
+                      {playback.isPlaying
+                        ? `${formatClock(playback.currentTime)} / ${formatClock(
+                            playback.duration || 6
+                          )}`
+                        : "Replay"}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Calm Live Recording Indicator */}
+            {isRecording && (
+              <p className="text-[13px] text-primary font-medium animate-rise-in max-w-md tabular-nums">
+                Listening... speak naturally to {resident.name} · {formatClock(recordingSeconds)}
+              </p>
+            )}
+
+            {/* Calm Inline Notice / API Error Message */}
+            {errorMessage && (
+              <div
+                className="w-full max-w-xl px-4 py-2.5 rounded-[14px] bg-warning-container border border-warning/30 text-on-warning-container text-[13px] flex items-center justify-between gap-3 text-left"
+                role="alert"
+              >
+                <span>{errorMessage}</span>
+                <button
+                  type="button"
+                  onClick={onDismissError}
+                  className="font-medium underline whitespace-nowrap shrink-0 cursor-pointer min-h-[36px]"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Bottom Control Dock: Voice Dock / Text Composer / Mic-Blocked Fallback */}
+          <div className="relative z-10 w-full flex flex-col items-center gap-1.5 shrink-0">
+            {micBlocked && inputMode === "voice" ? (
+              <div className="w-full max-w-xl flex flex-col items-center gap-1.5">
+                <div
+                  className="w-full rounded-[16px] bg-warning-container border border-warning/25 px-4 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 shadow-sm"
+                  role="status"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-full bg-surface-container/85 flex items-center justify-center text-on-warning-container shrink-0">
+                      <MicOff className="w-4 h-4" aria-hidden="true" />
+                    </div>
+                    <span className="text-[13px] font-medium text-on-warning-container leading-snug">
+                      Microphone unavailable — allow access or switch to typing
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMicBlocked(false);
+                      onChangeInputMode("text");
+                    }}
+                    className="min-h-[44px] px-4 py-1.5 rounded-full bg-surface-container border border-outline text-[12px] font-medium text-on-surface hover:bg-primary-container hover:text-on-primary-container whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Type Instead
+                  </button>
+                </div>
+                <span className="text-[12px] text-on-surface-variant">
+                  Calm fallback · Allow mic access anytime or continue by typing
+                </span>
+              </div>
+            ) : inputMode === "text" ? (
+              <form
+                onSubmit={handleSubmitText}
+                className="w-full max-w-xl flex flex-col items-center gap-1.5"
+              >
+                <div className="composer-pill w-full flex items-end gap-2 p-1.5 sm:p-2 rounded-[26px] bg-surface-recessed border border-outline focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15 transition-all">
+                  <button
+                    type="button"
+                    onClick={handleSwitchToVoice}
+                    aria-label="Switch back to voice"
+                    title="Switch back to voice"
+                    className="w-11 h-11 rounded-full bg-surface-container border border-outline hover:bg-primary-container text-primary flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                  >
+                    <Mic className="w-4 h-4" aria-hidden="true" />
+                  </button>
+
+                  <textarea
+                    ref={textInputRef}
+                    rows={1}
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        submitDraft();
+                      }
+                    }}
+                    disabled={isThinking || isGeneratingDebrief}
+                    aria-label={`Reply to ${resident.name}`}
+                    placeholder={`Reply to ${resident.name}...`}
+                    className="flex-1 min-w-0 max-h-[112px] resize-none bg-transparent border-0 px-2 py-2.5 text-[14px] leading-[20px] text-on-surface placeholder:text-on-surface-variant focus:ring-0 focus:outline-none disabled:opacity-60"
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={!draft.trim() || isThinking || isGeneratingDebrief}
+                    aria-label={`Send message to ${resident.name}`}
+                    className="w-11 h-11 rounded-full bg-primary hover:bg-primary-hover disabled:opacity-45 text-on-primary flex items-center justify-center shrink-0 shadow-sm transition-colors cursor-pointer"
+                  >
+                    <Send className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
+                <span className="text-[12px] text-on-surface-variant">
+                  Enter to send · Shift+Enter for newline · Mic switches back to voice
+                </span>
+              </form>
+            ) : (
+              <>
+                {shortTapHint && (
+                  <p
+                    className="text-[12px] font-medium text-on-warning-container bg-warning-container border border-warning/25 px-3 py-1 rounded-full animate-rise-in"
+                    role="status"
+                  >
+                    {shortTapHint}
+                  </p>
+                )}
+
+                <div className="dock-pill inline-flex items-center gap-2.5 sm:gap-5 px-3 sm:px-5 py-2 sm:py-2.5 rounded-full border border-outline-recessed">
+                  <button
+                    type="button"
+                    onClick={handleReplayAudio}
+                    disabled={isThinking}
+                    className="min-h-[44px] min-w-[44px] inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-full bg-surface-container border border-outline hover:bg-primary-container text-on-surface text-[12px] sm:text-[13px] font-medium whitespace-nowrap disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    {playback.isPlaying ? (
+                      <RotateCcw
+                        className="w-4 h-4 text-primary shrink-0"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Volume2
+                        className="w-4 h-4 text-primary shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="sm:hidden">
+                      {playback.isPlaying
+                        ? `${Math.round(playback.progress * 100)}%`
+                        : "Replay"}
+                    </span>
+                    <span className="hidden sm:inline tabular-nums">
+                      {playback.isPlaying
+                        ? `Playing · ${formatClock(playback.currentTime)}`
+                        : "Replay Audio"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onPointerDown={handleMicPointerDown}
+                    onPointerUp={handleMicPointerUp}
+                    onPointerCancel={handleMicPointerUp}
+                    onClick={handleMicClick}
+                    disabled={isThinking || isGeneratingDebrief}
+                    aria-label={
+                      isRecording
+                        ? "Stop speaking and send"
+                        : "Click or hold to speak"
+                    }
+                    className={`mic-btn-68 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors select-none touch-none ${
+                      isThinking
+                        ? "mic-frosted-disabled text-on-surface-variant cursor-not-allowed"
+                        : isRecording
+                        ? "bg-defensive text-on-defensive mic-btn-recording"
+                        : "bg-primary hover:bg-primary-hover text-on-primary"
+                    }`}
+                  >
+                    {isRecording ? (
+                      <Pause className="w-6 h-6" aria-hidden="true" />
+                    ) : (
+                      <Mic className="w-7 h-7" aria-hidden="true" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onChangeInputMode("text")}
+                    className="min-h-[44px] min-w-[44px] inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-full bg-surface-container border border-outline hover:bg-primary-container text-on-surface-variant hover:text-on-surface text-[12px] sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer"
+                  >
+                    <Keyboard className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span className="sm:hidden">Type</span>
+                    <span className="hidden sm:inline">Type instead</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-col items-center gap-0.5">
+                  <span className="text-[13px] font-medium text-on-surface">
+                    {isThinking
+                      ? "Mic locked during response"
+                      : isRecording
+                      ? "Release or click to finish speaking"
+                      : "Click or Hold to Speak"}
+                  </span>
+                  <span className="text-[12px] text-on-surface-variant hidden lg:inline">
+                    Spacebar to talk · Audio ready
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab("inspector");
+                      setMobileSheetOpen(true);
+                    }}
+                    className="lg:hidden mt-0.5 text-[12px] font-medium text-primary underline underline-offset-4 cursor-pointer min-h-[36px] inline-flex items-center"
+                  >
+                    {activeStep.short} · {evaluator.moodLabel} ({evaluator.trust}/10) · Inspector
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+
+        {/* Desktop Right Panel: Transcript & Inspector (lg+ only) */}
+        {desktopPanelOpen && (
+          <aside
+            className="hidden lg:flex bg-surface-container border border-outline rounded-[24px] carevoice-card flex-col justify-between overflow-hidden h-full min-h-0"
+            aria-label="Session transcript and evaluator inspector"
+          >
+            {renderPanelContent(
+              desktopFeedRef,
+              desktopEndRef,
+              desktopNearBottomRef
+            )}
+            {renderPanelFooter()}
+          </aside>
+        )}
+      </main>
+
+      {/* Mobile & Tablet Slide-Up Bottom Sheet Drawer (< lg) */}
+      {mobileSheetOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-40 flex flex-col justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Transcript and evaluator inspector drawer"
+        >
+          <button
+            type="button"
+            aria-label="Close transcript drawer"
+            onClick={() => setMobileSheetOpen(false)}
+            className="absolute inset-0 bg-[#1F2933]/35 backdrop-blur-[2px]"
+          />
+
+          <section className="relative z-10 w-full max-h-[78dvh] bg-surface-container rounded-t-[24px] border-t border-outline shadow-2xl flex flex-col overflow-hidden animate-rise-in">
+            <div className="pt-3 pb-1 px-4 flex items-center justify-between shrink-0">
+              <div className="w-11" aria-hidden="true" />
+              <div
+                className="w-10 h-1 rounded-full bg-outline-variant"
+                aria-hidden="true"
+              />
+              <button
+                type="button"
+                onClick={() => setMobileSheetOpen(false)}
+                aria-label="Close drawer"
+                className="w-11 h-11 rounded-full bg-surface-recessed border border-outline flex items-center justify-center text-on-surface-variant hover:text-on-surface cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              {renderPanelContent(
+                mobileFeedRef,
+                mobileEndRef,
+                mobileNearBottomRef
+              )}
+            </div>
+            {renderPanelFooter()}
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}

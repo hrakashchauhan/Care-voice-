@@ -1,0 +1,454 @@
+import { useEffect, useState } from "react";
+import { ArrowLeft, Bookmark, FileText, Pause, RotateCcw, Volume2 } from "lucide-react";
+import {
+  ActiveResidentId,
+  MemoryFact,
+  TranscriptTurn,
+} from "../types/carevoice";
+import { RESIDENTS } from "../data/residents";
+import {
+  filterTimelineTurns,
+  formatShortDuration,
+  TimelineFilter,
+} from "../utils/simulationLogic";
+import { voiceAudio } from "../utils/audio";
+import { ResidentAvatar } from "./ResidentAvatar";
+
+interface FullConversationReviewProps {
+  residentId: ActiveResidentId;
+  durationSeconds: number;
+  transcript: TranscriptTurn[];
+  memoryFacts: MemoryFact[];
+  finalTrust: number;
+  safetyStatus: "Clear" | "Check-In";
+  onBackToDebrief: () => void;
+  onPracticeAgain: () => void;
+}
+
+export function FullConversationReview({
+  residentId,
+  durationSeconds,
+  transcript,
+  memoryFacts,
+  finalTrust,
+  safetyStatus,
+  onBackToDebrief,
+  onPracticeAgain,
+}: FullConversationReviewProps) {
+  const [filter, setFilter] = useState<TimelineFilter>("all");
+  const [playingTurnId, setPlayingTurnId] = useState<string | null>(null);
+  const resident = RESIDENTS[residentId];
+
+  const filteredTurns = filterTimelineTurns(transcript, filter);
+
+  useEffect(() => {
+    return () => {
+      voiceAudio.stop();
+    };
+  }, []);
+
+  const handleToggleTurnReplay = (turn: TranscriptTurn) => {
+    if (playingTurnId === turn.id) {
+      voiceAudio.stop();
+      setPlayingTurnId(null);
+      return;
+    }
+
+    setPlayingTurnId(turn.id);
+    void voiceAudio.replayTurnAudio(
+      turn.id,
+      turn.text,
+      residentId,
+      turn.moodLevel,
+      (st) => {
+        if (!st.isPlaying) {
+          setPlayingTurnId((curr) => (curr === turn.id ? null : curr));
+        } else {
+          setPlayingTurnId(turn.id);
+        }
+      },
+      {
+        voiceStyleCue: turn.voiceStyleCue,
+        isFacilitator: Boolean(turn.isFacilitator),
+      }
+    );
+  };
+
+  const handleExportPdf = () => {
+    window.print();
+  };
+
+  return (
+    <div className="min-h-[100dvh] overflow-y-auto overflow-x-hidden flex flex-col carevoice-canvas">
+      {/* Header Bar */}
+      <header className="w-full border-b border-outline bg-surface-container sticky top-0 z-30 shrink-0">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              aria-label="Back to Feedback"
+              onClick={() => {
+                voiceAudio.stop();
+                onBackToDebrief();
+              }}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-recessed text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="sm:hidden">Back</span>
+              <span className="hidden sm:inline">Back to Feedback</span>
+            </button>
+            <span className="text-outline-variant shrink-0 hidden md:inline" aria-hidden="true">
+              /
+            </span>
+            <h1 className="font-headline text-[19px] sm:text-[20px] font-medium text-on-surface tracking-tight truncate hidden md:block">
+              Full Conversation Review
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <div
+              className="hidden lg:inline-flex items-center p-1 rounded-full bg-surface-recessed border border-outline-recessed"
+              role="tablist"
+              aria-label="Filter conversation moments"
+            >
+              {(
+                [
+                  { key: "all", label: "All Moments" },
+                  { key: "turning", label: "Key Turning Points" },
+                  { key: "memory", label: "Memory Checks" },
+                ] as const
+              ).map((tab) => {
+                const active = filter === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setFilter(tab.key)}
+                    className={`px-3.5 py-1.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                      active
+                        ? "bg-surface-container text-on-surface shadow-sm"
+                        : "text-on-surface-variant hover:text-on-surface"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              aria-label="Export PDF"
+              onClick={handleExportPdf}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-full border border-outline-variant bg-surface-container hover:bg-surface-recessed text-on-surface text-[12px] sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer"
+            >
+              <FileText className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+              <span className="sm:hidden">PDF</span>
+              <span className="hidden sm:inline">Export PDF</span>
+            </button>
+
+            <button
+              type="button"
+              aria-label="Practice Again"
+              onClick={() => {
+                voiceAudio.stop();
+                onPracticeAgain();
+              }}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-[12px] sm:text-[13px] font-medium whitespace-nowrap shadow-sm transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="sm:hidden">Again</span>
+              <span className="hidden sm:inline">Practice Again</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Mobile / Tablet Filter Strip */}
+      <div className="lg:hidden px-4 pt-4">
+        <div
+          className="grid grid-cols-3 p-1 rounded-full bg-surface-recessed border border-outline-recessed max-w-md mx-auto"
+          role="tablist"
+          aria-label="Filter conversation moments"
+        >
+          {(
+            [
+              { key: "all", label: "All" },
+              { key: "turning", label: "Turning Points" },
+              { key: "memory", label: "Memory" },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={filter === tab.key}
+              onClick={() => setFilter(tab.key)}
+              className={`min-h-[36px] px-2.5 py-1.5 rounded-full text-[12px] font-medium whitespace-nowrap cursor-pointer ${
+                filter === tab.key
+                  ? "bg-surface-container text-on-surface shadow-sm"
+                  : "text-on-surface-variant"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Centered Two-Column Layout */}
+      <main className="flex-1 w-full max-w-[960px] mx-auto px-4 sm:px-6 py-5 sm:py-8 grid grid-cols-1 lg:grid-cols-[68fr_32fr] gap-5 sm:gap-6 items-start">
+        {/* Chronological Timeline */}
+        <section
+          className="bg-surface-container border border-outline rounded-[20px] sm:rounded-[24px] carevoice-card p-5 sm:p-8 flex flex-col gap-5"
+          aria-label="Chronological conversation transcript"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-outline-recessed text-[12px] text-on-surface-variant">
+            <span className="font-medium uppercase tracking-[0.04em]">
+              Session Transcript · {resident.name} ({resident.room})
+            </span>
+            <span className="tabular-nums">
+              {transcript.length} turns · {formatShortDuration(durationSeconds)}
+            </span>
+          </div>
+
+          {filteredTurns.length === 0 ? (
+            <div className="py-10 text-center flex flex-col items-center gap-2">
+              <p className="text-[14px] text-on-surface-variant">
+                No moments match this filter in your session yet.
+              </p>
+              <button
+                type="button"
+                onClick={() => setFilter("all")}
+                className="text-[13px] font-medium text-primary underline underline-offset-4 cursor-pointer min-h-[36px]"
+              >
+                Show all moments
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-5">
+              {filteredTurns.map((turn) => {
+                if (turn.speaker === "student") {
+                  const hasDelta = typeof turn.trustDelta === "number";
+                  const deltaVal = turn.trustDelta ?? 0;
+                  const deltaClass =
+                    deltaVal > 0
+                      ? "bg-success-container text-on-success-container border-success/20"
+                      : deltaVal < 0
+                      ? "bg-defensive-container text-on-defensive-container border-defensive/20"
+                      : "bg-surface-recessed text-on-surface-variant border-outline";
+
+                  return (
+                    <div
+                      key={turn.id}
+                      className="flex flex-col items-end gap-1.5 animate-rise-in"
+                    >
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        {turn.isTurningPoint && (
+                          <span className="text-[12px] font-medium text-on-success-container text-right">
+                            Key Turning Point
+                            {turn.turningPointLabel ? ` · ${turn.turningPointLabel}` : ""}
+                          </span>
+                        )}
+                        {hasDelta && (
+                          <span
+                            className={`px-2 py-0.5 rounded-full border text-[11px] font-medium tabular-nums ${deltaClass}`}
+                          >
+                            {deltaVal > 0 ? `+${deltaVal}` : deltaVal}
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className={`max-w-md px-4 py-3 rounded-[14px] bg-primary-container text-on-primary-container ${
+                          turn.isTurningPoint ? "border border-primary/20" : ""
+                        }`}
+                      >
+                        <p className="text-[14px] leading-[22px] text-pretty">
+                          {turn.text}
+                        </p>
+                      </div>
+                      <span className="text-[12px] text-on-surface-variant tabular-nums">
+                        You · {turn.timestamp}
+                      </span>
+                    </div>
+                  );
+                }
+
+                const isPlaying = playingTurnId === turn.id;
+
+                if (turn.isFacilitator) {
+                  return (
+                    <div
+                      key={turn.id}
+                      className="flex items-start gap-2.5 animate-rise-in"
+                    >
+                      <div
+                        className="w-7 h-7 rounded-full bg-facilitator border border-facilitator-border text-facilitator-accent flex items-center justify-center shrink-0 mt-1 text-[11px] font-medium"
+                        aria-hidden="true"
+                      >
+                        F
+                      </div>
+                      <div className="flex flex-col items-start gap-1.5 min-w-0">
+                        <span className="text-[12px] font-medium text-facilitator-accent">
+                          Safety Pause · Simulation Facilitator
+                        </span>
+                        <div className="max-w-md px-4 py-3 rounded-[14px] bg-facilitator border border-facilitator-border text-on-facilitator shadow-sm">
+                          <p className="text-[14px] leading-[22px] text-pretty">
+                            {turn.text}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <span className="text-[12px] text-on-surface-variant tabular-nums">
+                            Facilitator · {turn.timestamp}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleTurnReplay(turn)}
+                            aria-label={isPlaying ? "Stop audio replay" : "Replay facilitator audio"}
+                            className="no-print inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-surface-recessed hover:bg-primary-container border border-outline text-[11px] font-medium text-primary cursor-pointer"
+                          >
+                            {isPlaying ? (
+                              <Pause className="w-3 h-3" aria-hidden="true" />
+                            ) : (
+                              <Volume2 className="w-3 h-3" aria-hidden="true" />
+                            )}
+                            <span>{isPlaying ? "Playing" : "Replay"}</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    key={turn.id}
+                    className="flex items-start gap-2.5 animate-rise-in"
+                  >
+                    <ResidentAvatar
+                      src={resident.avatar}
+                      name={resident.name}
+                      alt={resident.name}
+                      className="w-7 h-7 rounded-full object-cover border border-outline shrink-0 mt-1"
+                      fallbackTextClass="text-[11px]"
+                    />
+                    <div className="flex flex-col items-start gap-1.5 min-w-0">
+                      {turn.isMemoryCheck && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-warning-container border border-warning/25 text-[11px] font-medium text-on-warning-container">
+                          ★ Memory Recalled · {turn.memoryCheckLabel}
+                        </span>
+                      )}
+                      <div
+                        className={`max-w-md px-4 py-3 rounded-[14px] bg-surface-container border text-on-surface shadow-sm ${
+                          turn.isMemoryCheck ? "border-warning/35" : "border-outline"
+                        }`}
+                      >
+                        <p className="font-quote text-[14px] leading-[22px] text-pretty">
+                          {turn.text}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2.5">
+                        <span className="text-[12px] text-on-surface-variant tabular-nums">
+                          {resident.name} · {turn.timestamp}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleTurnReplay(turn)}
+                          aria-label={isPlaying ? "Stop audio replay" : `Replay ${resident.name} audio`}
+                          className="no-print inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-surface-recessed hover:bg-primary-container border border-outline text-[11px] font-medium text-primary cursor-pointer"
+                        >
+                          {isPlaying ? (
+                            <Pause className="w-3 h-3" aria-hidden="true" />
+                          ) : (
+                            <Volume2 className="w-3 h-3" aria-hidden="true" />
+                          )}
+                          <span>{isPlaying ? "Playing" : "Replay"}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Right Summary Sidebar */}
+        <aside className="flex flex-col gap-5" aria-label="Session snapshot and memory anchors">
+          <div className="bg-surface-container border border-outline rounded-[20px] sm:rounded-[24px] carevoice-card p-5 sm:p-6 flex flex-col gap-4">
+            <h2 className="text-[16px] font-medium text-on-surface">
+              Session Snapshot
+            </h2>
+
+            <div className="flex flex-col">
+              <div className="flex items-center justify-between py-2.5 border-b border-outline-recessed text-[13px]">
+                <span className="text-on-surface-variant">Total turns</span>
+                <span className="font-medium text-on-surface tabular-nums">
+                  {transcript.length}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-2.5 border-b border-outline-recessed text-[13px]">
+                <span className="text-on-surface-variant">Duration</span>
+                <span className="font-medium text-on-surface tabular-nums">
+                  {formatShortDuration(durationSeconds)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-2.5 border-b border-outline-recessed text-[13px]">
+                <span className="text-on-surface-variant">Final Trust</span>
+                <span className="font-medium text-on-success-container tabular-nums">
+                  {finalTrust} / 10
+                </span>
+              </div>
+              <div className="flex items-center justify-between pt-2.5 text-[13px]">
+                <span className="text-on-surface-variant">Safety Checks</span>
+                <span
+                  className={`font-medium ${
+                    safetyStatus === "Clear"
+                      ? "text-on-success-container"
+                      : "text-on-warning-container"
+                  }`}
+                >
+                  {safetyStatus === "Clear" ? "All Clear" : "Check-In"}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-surface-container border border-outline rounded-[20px] sm:rounded-[24px] carevoice-card p-5 sm:p-6 flex flex-col gap-4">
+            <h2 className="text-[16px] font-medium text-on-surface">
+              Captured Memory Facts
+            </h2>
+
+            <div className="flex flex-col gap-2">
+              {memoryFacts.length === 0 ? (
+                <p className="text-[13px] text-on-surface-variant">
+                  No specific memory facts captured in this session.
+                </p>
+              ) : (
+                memoryFacts.map((fact, idx) => (
+                  <div
+                    key={`${fact.text}-${idx}`}
+                    className="flex items-center gap-2 px-3 py-2 rounded-[12px] bg-surface-recessed border border-outline-recessed text-[12px] font-medium text-on-surface"
+                  >
+                    <Bookmark
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        fact.type === "concern" ? "text-[#C26356]" : "text-primary"
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>{fact.text}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+          <p className="text-[12px] text-on-surface-variant text-center">
+            Fictional Training Simulation · No Real Data
+          </p>
+        </aside>
+      </main>
+    </div>
+  );
+}

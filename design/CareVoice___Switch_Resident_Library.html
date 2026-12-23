@@ -1,0 +1,246 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CareVoice — Switch Resident Library</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="b8bf3ec49bfe75d2===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1F6F6B',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#185956',
+        'primary-container': '#EAF3F2',
+        'on-primary-container': '#164A47',
+        'warning': '#D97706',
+        'on-warning': '#2A2A2A',
+        'warning-container': '#FEF6E6',
+        'on-warning-container': '#92400E',
+        'success': '#1B7A5E',
+        'on-success': '#FFFFFF',
+        'success-container': '#EAF6F1',
+        'on-success-container': '#145944',
+        'defensive': '#B45348',
+        'on-defensive': '#FFFFFF',
+        'defensive-container': '#FBECE9',
+        'on-defensive-container': '#8C3B32',
+        'facilitator': '#EEF4F8',
+        'facilitator-accent': '#3B6284',
+        'facilitator-border': '#CBD8E4',
+        'on-facilitator': '#1E3A5F',
+        'surface': '#F8F7F4',
+        'surface-glow': '#F3EFE8',
+        'surface-recessed': '#F7F4EE',
+        'on-surface': '#1F2933',
+        'on-surface-variant': '#52606D',
+        'surface-container': '#FFFFFF',
+        'on-surface-container': '#1F2933',
+        'outline': '#E8E3DB',
+        'outline-recessed': '#ECE7DF',
+        'outline-variant': '#D6D0C6',
+        'scrim': '#1F2933',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Fraunces"', 'sans-serif'],
+        'headline': ['"Fraunces"', 'sans-serif'],
+        'quote': ['"Newsreader"', '"Fraunces"', 'serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-md': ['32px', { lineHeight: '40px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'display-sm': ['30px', { lineHeight: '38px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'quote-md': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-lg': ['16px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&amp;family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&amp;family=Plus+Jakarta+Sans:wght@400;500&amp;display=swap" rel="stylesheet">
+  <style>
+    [hidden] { display: none !important; }
+    .carevoice-canvas {
+      background-color: #EFECE5;
+      background-image: radial-gradient(rgba(31, 41, 51, 0.02) 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+    .hairline-stone {
+      border-color: #E7E2DA;
+    }
+    .sheet-shadow {
+      border: 1px solid #E7E2DA;
+      box-shadow: 0 -8px 36px -8px rgba(31, 41, 51, 0.12), 0 18px 42px -14px rgba(45, 64, 62, 0.1);
+    }
+    .portrait-ring-calibrated {
+      box-shadow:
+        0 0 0 3px #FFFFFF,
+        0 0 0 5px rgba(231, 226, 218, 0.75),
+        0 8px 18px -6px rgba(31, 111, 107, 0.16);
+    }
+  </style>
+</head>
+<body class="carevoice-canvas text-on-surface font-body antialiased overflow-x-hidden selection:bg-primary-container selection:text-on-primary-container">
+  <div class="min-h-screen flex flex-col justify-end">
+    <!-- Subtle Background Context -->
+    <div class="px-4 py-3 flex items-center justify-between text-on-surface-variant">
+      <span class="font-headline text-headline-md" data-design-text-token="headline-md">CareVoice</span>
+      <span class="font-label text-label-sm" data-design-text-token="label-sm">Scenario Brief</span>
+    </div>
+
+    <!-- Resident Library Modal Sheet -->
+    <section class="w-full bg-surface-container rounded-t-xl sheet-shadow p-4 flex flex-col gap-4 flex-1" aria-label="Switch Resident Library">
+      <div class="w-10 h-1 rounded-full bg-outline-variant mx-auto" aria-hidden="true"></div>
+
+      <!-- Sheet Header -->
+      <div class="flex items-start justify-between gap-2">
+        <div class="flex flex-col gap-0.5">
+          <h1 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">
+            Switch Resident
+          </h1>
+          <p class="font-body text-body-md text-on-surface-variant" data-design-text-token="body-md">
+            Choose a resident persona to practice with.
+          </p>
+        </div>
+
+        <button type="button" aria-label="Close resident library" class="min-w-[44px] min-h-[44px] rounded-full bg-surface-recessed border hairline-stone flex items-center justify-center text-on-surface-variant hover:text-on-surface shrink-0">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Filter Pills: All | Female | Male -->
+      <div class="flex items-center gap-2" role="group" aria-label="Filter residents by gender">
+        <button type="button" data-filter="all" aria-pressed="true" class="filter-pill min-h-[44px] px-4 rounded-full bg-primary text-on-primary font-label text-label-sm transition-colors duration-state-change" data-design-text-token="label-sm">
+          All
+        </button>
+        <button type="button" data-filter="female" aria-pressed="false" class="filter-pill min-h-[44px] px-4 rounded-full bg-surface-recessed border hairline-stone text-on-surface-variant font-label text-label-sm transition-colors duration-state-change" data-design-text-token="label-sm">
+          Female
+        </button>
+        <button type="button" data-filter="male" aria-pressed="false" class="filter-pill min-h-[44px] px-4 rounded-full bg-surface-recessed border hairline-stone text-on-surface-variant font-label text-label-sm transition-colors duration-state-change" data-design-text-token="label-sm">
+          Male
+        </button>
+      </div>
+
+      <!-- Two Illustrated Resident Cards -->
+      <div class="flex flex-col gap-3.5">
+        <!-- Card 1: Margaret (Active) -->
+        <article data-gender="female" class="resident-card rounded-xl bg-surface-container border-2 border-primary p-4 flex flex-col gap-3.5 shadow-sm">
+          <div class="flex items-center gap-3.5">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrBhL_nGxL2wum3IH4GOOLg9y7nL_Wtn86MFlAJS-qzic-NYtaAHgafjCmf5OD7lWEnVOHAkchGYnSp-mpdfW-8Fxnpp0GIlIf_NyidStHzLuM2LjsW4aYx1uc0ouDop13y5rtnF4Ig3o3VHacPmkKB-7wHCirGvn9V_HB3WymTYvXLBx5R51i4ByXmWZIGJ2XFsxliGm3ZpZOF4xR832-6VQCBNMgUWtS0bkDjsbmIiZMrL_hv0aQKf" alt="Margaret, 82-year-old woman in her heather sage-green knit cardigan" class="w-16 h-16 rounded-full object-cover portrait-ring-calibrated shrink-0" data-stitch-original-src="0850bad68d53e2d9===../../images/margaret_avatar.jpg">
+            <div class="flex-1 min-w-0 flex flex-col gap-1">
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Margaret</h2>
+                <span class="px-2.5 py-0.5 rounded-full bg-primary-container font-label text-label-sm text-on-primary-container shrink-0" data-design-text-token="label-sm">
+                  Active
+                </span>
+              </div>
+              <p class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">
+                Female • 82 • Mild Memory Loss • Morning Shower
+              </p>
+            </div>
+          </div>
+
+          <button type="button" class="w-full min-h-[44px] rounded-full bg-primary hover:bg-primary-hover text-on-primary font-label text-label-md flex items-center justify-center transition-colors duration-state-change" data-design-text-token="label-md">
+            Continue with Margaret
+          </button>
+        </article>
+
+        <!-- Card 2: Arthur (Alternate) -->
+        <article data-gender="male" class="resident-card rounded-xl bg-surface-recessed border hairline-stone p-4 flex flex-col gap-3.5">
+          <div class="flex items-center gap-3.5">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrANUIjSLznPoBigwRju7UtypMqnVsJ8-BiFdMQ-AQHzAImYXPMqgjgs5miHowIDSp3LY0VMDQVBBI-3gFsoBR8LGNEQ67-9xopcMkRQ5elP4-N1rtxXQOB1jRqannlgYxqlMuI13rGwFExGycX_81A63Qq_HrN765zmO5LpjBdvg6OvXB9APgzP9gmo3nlQmEFAKJqD1HJoVu72Ic4n0nI8k9u13BmBJcyiCX-vIxRZ8rCmgcheYw" alt="Arthur, 84-year-old retired carpenter in a cozy navy-slate knit sweater" class="w-16 h-16 rounded-full object-cover portrait-ring-calibrated shrink-0" data-stitch-original-src="c8888a59779f85a1===../../images/arthur_avatar.jpg">
+            <div class="flex-1 min-w-0 flex flex-col gap-1">
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Arthur</h2>
+                <span class="px-2.5 py-0.5 rounded-full bg-surface-container border hairline-stone font-label text-label-sm text-on-surface-variant shrink-0" data-design-text-token="label-sm">
+                  Alternate
+                </span>
+              </div>
+              <p class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">
+                Male • 84 • Early Dementia • Independence &amp; Personal Care
+              </p>
+            </div>
+          </div>
+
+          <button type="button" class="w-full min-h-[44px] rounded-full bg-surface-container border hairline-stone hover:bg-primary-container text-on-surface font-label text-label-md flex items-center justify-center transition-colors duration-state-change" data-design-text-token="label-md">
+            Select Arthur
+          </button>
+        </article>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      var pills = document.querySelectorAll('.filter-pill');
+      var cards = document.querySelectorAll('.resident-card');
+      pills.forEach(function (pill) {
+        pill.addEventListener('click', function () {
+          var filter = pill.getAttribute('data-filter');
+          pills.forEach(function (p) {
+            var active = p === pill;
+            p.setAttribute('aria-pressed', active ? 'true' : 'false');
+            p.classList.toggle('bg-primary', active);
+            p.classList.toggle('text-on-primary', active);
+            p.classList.toggle('bg-surface-recessed', !active);
+            p.classList.toggle('border', !active);
+            p.classList.toggle('hairline-stone', !active);
+            p.classList.toggle('text-on-surface-variant', !active);
+          });
+          cards.forEach(function (card) {
+            var gender = card.getAttribute('data-gender');
+            card.classList.toggle('hidden', filter !== 'all' && gender !== filter);
+          });
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

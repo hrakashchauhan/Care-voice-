@@ -1,0 +1,221 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CareVoice — Speaking with Margaret (Mobile)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="b8bf3ec49bfe75d2===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1F6F6B',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#185956',
+        'primary-container': '#EAF3F2',
+        'on-primary-container': '#164A47',
+        'warning': '#D97706',
+        'on-warning': '#2A2A2A',
+        'warning-container': '#FEF6E6',
+        'on-warning-container': '#92400E',
+        'success': '#1B7A5E',
+        'on-success': '#FFFFFF',
+        'success-container': '#EAF6F1',
+        'on-success-container': '#145944',
+        'defensive': '#B45348',
+        'on-defensive': '#FFFFFF',
+        'defensive-container': '#FBECE9',
+        'on-defensive-container': '#8C3B32',
+        'facilitator': '#EEF4F8',
+        'facilitator-accent': '#3B6284',
+        'facilitator-border': '#CBD8E4',
+        'on-facilitator': '#1E3A5F',
+        'surface': '#F8F7F4',
+        'surface-glow': '#F3EFE8',
+        'surface-recessed': '#F7F4EE',
+        'on-surface': '#1F2933',
+        'on-surface-variant': '#52606D',
+        'surface-container': '#FFFFFF',
+        'on-surface-container': '#1F2933',
+        'outline': '#E8E3DB',
+        'outline-recessed': '#ECE7DF',
+        'outline-variant': '#D6D0C6',
+        'scrim': '#1F2933',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Fraunces"', 'sans-serif'],
+        'headline': ['"Fraunces"', 'sans-serif'],
+        'quote': ['"Newsreader"', '"Fraunces"', 'serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-md': ['32px', { lineHeight: '40px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'display-sm': ['30px', { lineHeight: '38px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '500' }],
+        'quote-md': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-lg': ['16px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '250ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&amp;family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&amp;family=Plus+Jakarta+Sans:wght@400;500&amp;display=swap" rel="stylesheet">
+  <style>
+    [hidden] { display: none !important; }
+    .carevoice-canvas {
+      background-color: #F8F7F4;
+      background-image:
+        radial-gradient(rgba(31, 41, 51, 0.018) 1px, transparent 1px),
+        radial-gradient(circle at 50% 30%, #F3EFE8 0%, #F8F7F4 74%);
+      background-size: 20px 20px, 100% 100%;
+    }
+    .hairline-stone {
+      border-color: #E7E2DA;
+    }
+    .carevoice-card {
+      border: 1px solid #E7E2DA;
+      box-shadow: 0 2px 8px rgba(31, 41, 51, 0.025), 0 18px 40px -14px rgba(45, 64, 62, 0.07);
+    }
+    .portrait-ring-calibrated {
+      box-shadow:
+        0 0 0 3px #FFFFFF,
+        0 0 0 5px rgba(231, 226, 218, 0.7),
+        0 10px 24px -8px rgba(31, 111, 107, 0.16);
+    }
+    .sticky-cta-bar {
+      background: rgba(248, 247, 244, 0.94);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+    .cta-sage-glow {
+      box-shadow: 0 8px 20px -6px rgba(31, 111, 107, 0.36);
+    }
+  </style>
+</head>
+<body class="carevoice-canvas bg-surface text-on-surface font-body antialiased overflow-x-hidden selection:bg-primary-container selection:text-on-primary-container">
+  <div class="min-h-screen flex flex-col">
+    <!-- Minimal Mobile Header -->
+    <header class="w-full border-b hairline-stone bg-surface-container shrink-0">
+      <div class="px-4 h-14 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-md bg-primary-container flex items-center justify-center text-primary shrink-0" aria-hidden="true">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 12v0"></path>
+              <path d="M8 8v8"></path>
+              <path d="M12 4v16"></path>
+              <path d="M16 8v8"></path>
+              <path d="M20 12v0"></path>
+            </svg>
+          </div>
+          <span class="font-headline text-headline-md text-on-surface tracking-tight" data-design-text-token="headline-md">CareVoice</span>
+        </div>
+
+        <button type="button" class="min-h-[44px] px-3.5 rounded-full bg-surface border hairline-stone inline-flex items-center gap-1.5 font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">
+          <span>Switch Resident</span>
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Single Breathable Card -->
+    <main class="flex-1 px-4 pt-6 pb-28 flex flex-col justify-center">
+      <section class="w-full bg-surface-container rounded-xl carevoice-card p-6 flex flex-col items-center text-center gap-5">
+        <!-- Centered Margaret Portrait -->
+        <div class="relative">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrBhL_nGxL2wum3IH4GOOLg9y7nL_Wtn86MFlAJS-qzic-NYtaAHgafjCmf5OD7lWEnVOHAkchGYnSp-mpdfW-8Fxnpp0GIlIf_NyidStHzLuM2LjsW4aYx1uc0ouDop13y5rtnF4Ig3o3VHacPmkKB-7wHCirGvn9V_HB3WymTYvXLBx5R51i4ByXmWZIGJ2XFsxliGm3ZpZOF4xR832-6VQCBNMgUWtS0bkDjsbmIiZMrL_hv0aQKf" alt="Margaret, 82-year-old resident in her heather sage-green knit cardigan" class="w-24 h-24 rounded-full object-cover portrait-ring-calibrated" data-stitch-original-src="0850bad68d53e2d9===../../images/margaret_avatar.jpg">
+        </div>
+
+        <!-- Title & Concise 1-Line Intro -->
+        <div class="flex flex-col gap-1.5">
+          <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">
+            Age 82 • Mild Memory Loss • Morning Shower
+          </span>
+          <h1 class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">
+            Speaking with Margaret
+          </h1>
+          <p class="font-body text-body-md text-on-surface-variant text-pretty" data-design-text-token="body-md">
+            Help Margaret feel safe before her morning shower.
+          </p>
+        </div>
+
+        <!-- Compact Horizontal Goal Pills -->
+        <div class="flex flex-wrap items-center justify-center gap-2" aria-label="Practice goals">
+          <span class="inline-flex items-center px-3 py-1.5 rounded-full bg-primary-container font-label text-label-sm text-on-primary-container" data-design-text-token="label-sm">
+            Communication
+          </span>
+          <span class="inline-flex items-center px-3 py-1.5 rounded-full bg-primary-container font-label text-label-sm text-on-primary-container" data-design-text-token="label-sm">
+            Consent
+          </span>
+          <span class="inline-flex items-center px-3 py-1.5 rounded-full bg-primary-container font-label text-label-sm text-on-primary-container" data-design-text-token="label-sm">
+            Dignity
+          </span>
+        </div>
+
+        <!-- Quiet Microphone Ready Indicator -->
+        <div class="w-full pt-3 border-t hairline-stone flex items-center justify-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-success" aria-hidden="true"></span>
+          <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">
+            Microphone Ready • Fictional Simulation
+          </span>
+        </div>
+      </section>
+    </main>
+
+    <!-- Full-Width Sticky Bottom Thumb-Reachable CTA -->
+    <footer class="fixed bottom-0 inset-x-0 z-20 sticky-cta-bar border-t hairline-stone px-4 py-3.5">
+      <button type="button" class="w-full min-h-[52px] rounded-full bg-primary hover:bg-primary-hover text-on-primary font-label text-label-lg inline-flex items-center justify-center gap-2.5 cta-sage-glow transition-colors duration-state-change" data-design-text-token="label-lg">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+          <line x1="12" y1="19" x2="12" y2="22"></line>
+        </svg>
+        <span>Start Voice Conversation</span>
+      </button>
+    </footer>
+  </div>
+
+
+</body></html>
