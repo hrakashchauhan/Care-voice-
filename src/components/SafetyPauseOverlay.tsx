@@ -1,15 +1,23 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, LogOut, Shield, Volume2 } from "lucide-react";
-import { ActiveResidentId, SafetyPauseContext } from "../types/carevoice";
+import {
+  ActiveResidentId,
+  DiagnosticAudioState,
+  SafetyPauseContext,
+  SpeechLocale,
+} from "../types/carevoice";
 import { RESIDENTS } from "../data/residents";
 import { formatClock } from "../utils/simulationLogic";
 import { voiceAudio } from "../utils/audio";
 import { CareVoiceLogo } from "./CareVoiceLogo";
+import { SimulationNotice } from "./SimulationNotice";
 
 interface SafetyPauseOverlayProps {
   residentId: ActiveResidentId;
   elapsedSeconds: number;
   pauseContext: SafetyPauseContext;
+  speechLocale: SpeechLocale;
+  onDiagnosticAudioChange?: (state: Partial<DiagnosticAudioState>) => void;
   isGeneratingDebrief: boolean;
   errorMessage: string | null;
   onDismissError: () => void;
@@ -21,6 +29,8 @@ export function SafetyPauseOverlay({
   residentId,
   elapsedSeconds,
   pauseContext,
+  speechLocale,
+  onDiagnosticAudioChange,
   isGeneratingDebrief,
   errorMessage,
   onDismissError,
@@ -45,9 +55,21 @@ export function SafetyPauseOverlay({
       pauseContext.audioBase64 ?? null,
       pauseContext.audioMimeType ?? null,
       (st) => {
-        if (active) setIsSpeakingFacilitator(st.isPlaying);
+        if (active) {
+          setIsSpeakingFacilitator(st.isPlaying);
+          onDiagnosticAudioChange?.({
+            tts: st.ttsEngine ?? (st.usingFallback ? "SpeechSynth" : "AudioClip"),
+            ttsMs: st.ttsMs,
+            ttsTurnId: st.ttsTurnId,
+            ttsError: st.ttsError,
+          });
+        }
       },
-      { isFacilitator: true }
+      {
+        isFacilitator: true,
+        speechLocale,
+        turnId: pauseContext.turnId,
+      }
     );
     return () => {
       active = false;
@@ -59,6 +81,9 @@ export function SafetyPauseOverlay({
     residentId,
     pauseContext.audioBase64,
     pauseContext.audioMimeType,
+    pauseContext.turnId,
+    speechLocale,
+    onDiagnosticAudioChange,
   ]);
 
   const handleResume = () => {
@@ -72,7 +97,7 @@ export function SafetyPauseOverlay({
   };
 
   return (
-    <div className="min-h-[100dvh] overflow-y-auto overflow-x-hidden flex flex-col safety-sanctuary-canvas">
+    <div className="min-h-[100dvh] overflow-y-auto overflow-x-hidden flex flex-col safety-page safety-sanctuary-canvas">
       {/* Calm Sanctuary Top Bar */}
       <header className="w-full border-b border-facilitator-border bg-surface-container/90 backdrop-blur-md sticky top-0 z-30 shrink-0">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
@@ -87,15 +112,13 @@ export function SafetyPauseOverlay({
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            <span className="hidden md:inline text-[12px] font-medium text-on-surface-variant whitespace-nowrap">
-              Fictional Training Simulation · No Real Data
-            </span>
             <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-facilitator border border-facilitator-border text-[12px] font-medium text-on-facilitator tabular-nums">
               <span className="w-2 h-2 rounded-full bg-facilitator-accent shrink-0" aria-hidden="true" />
               <span>Paused · {formatClock(elapsedSeconds)}</span>
             </div>
           </div>
         </div>
+        <SimulationNotice />
       </header>
 
       {/* Centered Out-of-Character Facilitator Card */}
@@ -110,22 +133,22 @@ export function SafetyPauseOverlay({
             </div>
 
             <span className="text-[12px] font-medium uppercase tracking-[0.06em] text-facilitator-accent">
-              Out-of-Character Facilitator Space
+              CONVERSATION PAUSED
             </span>
 
             <h1
               id="safety-pause-heading"
-              className="font-headline text-[24px] sm:text-[30px] leading-[1.24] font-medium text-on-surface tracking-[-0.02em] text-balance"
+              className="font-headline text-[32px] sm:text-[42px] leading-[1.24] font-medium text-on-surface tracking-[-0.02em] text-balance"
             >
               {isTriggeredCheck
-                ? "Let’s pause together for a moment"
-                : "Take a calm breath whenever you need"}
+                ? "Let’s take a pause."
+                : "A moment for you."}
             </h1>
 
             <p className="text-[15px] leading-[24px] text-on-surface-variant max-w-lg text-pretty">
               {isTriggeredCheck
                 ? facilitatorSpeech
-                : `Your timer with ${resident.name} is gently held. You are in a safe learning space—step back, reflect, resume when ready, or wrap up for feedback.`}
+                : `Your timer with ${resident.name} is paused. Take your time. You can return when you feel ready or finish here.`}
             </p>
 
             {isTriggeredCheck && (
@@ -142,7 +165,7 @@ export function SafetyPauseOverlay({
 
           <div className="rounded-[16px] bg-facilitator border border-facilitator-border p-4 sm:p-5 flex flex-col gap-2">
             <span className="text-[12px] font-medium uppercase tracking-[0.05em] text-on-facilitator">
-              {isTriggeredCheck ? "Educator Support & Next Step" : "Facilitator Reminder"}
+              {isTriggeredCheck ? "REACH OUT TO YOUR TRAINER" : "A LITTLE SUPPORT"}
             </span>
             <p className="text-[14px] leading-[22px] text-on-facilitator text-pretty">
               {isTriggeredCheck
@@ -191,9 +214,6 @@ export function SafetyPauseOverlay({
             </button>
           </div>
 
-          <p className="text-[12px] text-center text-on-surface-variant">
-            Fictional Training Simulation · No Real Data
-          </p>
         </section>
       </main>
     </div>

@@ -1,26 +1,31 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActiveResidentId,
   DebriefReportData,
+  DiagnosticAudioState,
+  DiagnosticEndpoint,
+  DiagnosticNetworkState,
   MargaretMood,
   MemoryFact,
   MoodLevel,
   RoleplayEvaluatorState,
   SafetyPauseContext,
   ScreenId,
+  ProviderInfo,
+  SpeechLocale,
   StudentRole,
+  TtsEngine,
   TranscriptTurn,
+  TurnTelemetry,
   TrustHistoryEntry,
   TurnPayload,
   UsageMetrics,
 } from "./types/carevoice";
 import {
-  buildPausedEmptyDebrief,
   clampTrust,
   formatClock,
   formatToneLabel,
   getMoodFromTrust,
-  mergeMemoryFacts,
 } from "./utils/simulationLogic";
 import { RESIDENTS } from "./data/residents";
 import { ScenarioBrief } from "./components/ScenarioBrief";
@@ -34,10 +39,14 @@ import {
 import { SafetyPauseOverlay } from "./components/SafetyPauseOverlay";
 import { DebriefReport } from "./components/DebriefReport";
 import { FullConversationReview } from "./components/FullConversationReview";
-import { voiceAudio } from "./utils/audio";
-
-const STORAGE_KEY_RESIDENT = "carevoice_resident_id";
-const STORAGE_KEY_ROLE = "carevoice_student_role";
+import { DiagnosticOverlay } from "./components/DiagnosticOverlay";
+import { getPreferredSpeechInput, voiceAudio } from "./utils/audio";
+import {
+  appendDiagnosticTrace,
+  createDiagnosticNetworkState,
+  recordDiagnosticError,
+  updateDiagnosticFallback,
+} from "./utils/diagnostics";
 
 function createInitialState(residentId: ActiveResidentId): {
   transcript: TranscriptTurn[];
@@ -49,23 +58,121 @@ function createInitialState(residentId: ActiveResidentId): {
     evaluator: {
       trust: resident.initialTrust,
       lastDelta: 0,
-      lastImpact: "Waiting for your opening response",
+      lastImpact: "No turns analyzed yet",
       moodLevel: resident.initialMoodLevel,
       moodLabel: resident.initialMoodLabel,
       margaretMood: "hesitant",
-      detectedTone: "Ready to begin",
-      toneNote: `Speak calmly to help ${resident.name} feel heard.`,
+      detectedTone: "Not analyzed",
+      toneNote: "Your first interaction will appear here.",
       memoryFacts: [],
       recalledToast: null,
       safetyStatus: "Clear",
-      safetyNote: "Monitoring learner wellbeing in real time",
+      safetyNote: "No learner turns captured yet.",
       turnCount: 0,
       sessionTokens: 0,
       inputTokens: 0,
       outputTokens: 0,
-      estimatedCostUsd: 0,
+      estimatedCostUsd: null,
     },
   };
+}
+
+function restoreSessionTurns(
+  value: unknown,
+  residentId: ActiveResidentId
+): TranscriptTurn[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry, index) => {
+    if (!entry || typeof entry !== "object") return [];
+    const turn = entry as Record<string, unknown>;
+    if (
+      (turn.speaker !== "student" && turn.speaker !== "resident") ||
+      typeof turn.text !== "string"
+    ) return [];
+    const trust = clampTrust(Number(turn.trust ?? RESIDENTS[residentId].initialTrust));
+    const mood = getMoodFromTrust(residentId, trust);
+    const trustDelta = Number.isFinite(Number(turn.trustDelta))
+      ? Number(turn.trustDelta)
+      : undefined;
+    const timestamp = typeof turn.timestamp === "string" ? turn.timestamp : "00:00";
+    const [minutes, seconds] = timestamp.split(":").map(Number);
+    const secondsElapsed = Number.isFinite(minutes) && Number.isFinite(seconds)
+      ? Math.max(0, minutes * 60 + seconds)
+      : 0;
+    const memoryLabel = typeof turn.memoryCheckLabel === "string"
+      ? turn.memoryCheckLabel
+      : undefined;
+    const impactReason = typeof turn.impactReason === "string"
+      ? turn.impactReason
+      : undefined;
+    const voiceStyleCue = typeof turn.voiceStyleCue === "string"
+      ? turn.voiceStyleCue
+      : undefined;
+    return [{
+      id: `restored-${index}`,
+      speaker: turn.speaker,
+      text: turn.text,
+      timestamp,
+      seconds: secondsElapsed,
+      trust,
+      moodLevel: mood.level,
+      trustDelta,
+      isTurningPoint: trustDelta !== undefined && Math.abs(trustDelta) >= 2,
+      turningPointLabel: impactReason,
+      isMemoryCheck: Boolean(memoryLabel),
+      memoryCheckLabel: memoryLabel,
+      voiceStyleCue,
+      isFacilitator: turn.isFacilitator === true,
+    }];
+  });
+}
+
+function restoreTrustHistory(value: unknown, residentId: ActiveResidentId): TrustHistoryEntry[] {
+  if (!Array.isArray(value)) {
+    return [{
+      turn: 0,
+      trustScore: RESIDENTS[residentId].initialTrust,
+      mood: RESIDENTS[residentId].initialMoodLabel,
+      impactReason: "Session opening baseline",
+    }];
+  }
+  return value.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const item = entry as Record<string, unknown>;
+    if (
+      !Number.isInteger(item.turn) ||
+      typeof item.trustScore !== "number" ||
+      typeof item.mood !== "string"
+    ) return [];
+    return [{
+      turn: Number(item.turn),
+      trustScore: clampTrust(item.trustScore),
+      mood: item.mood,
+      impactReason: typeof item.impactReason === "string" ? item.impactReason : "",
+    }];
+  });
+}
+
+function restoredMoodKey(
+  trust: number,
+  distressTriggered: boolean,
+  candidate: unknown
+): MargaretMood {
+  const allowed: MargaretMood[] = [
+    "defensive",
+    "hesitant",
+    "cautiously_open",
+    "reassured",
+    "paused_facilitator",
+  ];
+  if (typeof candidate === "string" && allowed.includes(candidate as MargaretMood)) {
+    return candidate as MargaretMood;
+  }
+  if (distressTriggered) return "paused_facilitator";
+  if (trust <= 2) return "defensive";
+  if (trust <= 5) return "hesitant";
+  if (trust <= 8) return "cautiously_open";
+  return "reassured";
 }
 
 function getInitialQueryParams(): {
@@ -92,26 +199,18 @@ function getInitialQueryParams(): {
 export default function App() {
   const [queryInit] = useState(getInitialQueryParams);
   const [screen, setScreen] = useState<ScreenId>("brief");
-  const [residentId, setResidentId] = useState<ActiveResidentId>(() => {
-    if (queryInit.residentOverride) return queryInit.residentOverride;
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY_RESIDENT);
-      return saved === "arthur" ? "arthur" : "margaret";
-    } catch {
-      return "margaret";
-    }
-  });
-  const [studentRole, setStudentRole] = useState<StudentRole>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY_ROLE);
-      if (saved === "female" || saved === "male") return saved;
-      return "unspecified";
-    } catch {
-      return "unspecified";
-    }
-  });
+  const [residentId, setResidentId] = useState<ActiveResidentId>(
+    queryInit.residentOverride ?? "margaret"
+  );
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [studentRole, setStudentRole] = useState<StudentRole>("unspecified");
   const [inputMode, setInputMode] = useState<"voice" | "text">(
     queryInit.modeOverride ?? "voice"
+  );
+  const [speechLocale, setSpeechLocale] = useState<SpeechLocale>("en-AU");
+  const [ttsEngine, setTtsEngine] = useState<TtsEngine>("system");
+  const [debugVisible, setDebugVisible] = useState(
+    () => new URLSearchParams(window.location.search).get("debug") === "1"
   );
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [portraitStudyOpen, setPortraitStudyOpen] = useState(false);
@@ -120,9 +219,22 @@ export default function App() {
     useState<SafetyPauseContext>({ trigger: "student" });
 
   const initial = createInitialState(residentId);
-  const [openingLine, setOpeningLine] = useState<string>(
-    RESIDENTS[residentId].openingLine
-  );
+  const [openingLine, setOpeningLine] = useState<string>("");
+  const [providerInfo, setProviderInfo] = useState<ProviderInfo | null>(null);
+  const [diagnosticNetwork, setDiagnosticNetwork] =
+    useState<DiagnosticNetworkState>(createDiagnosticNetworkState);
+  const [diagnosticAudio, setDiagnosticAudio] = useState<DiagnosticAudioState>({
+    mic: "Ready",
+    stt:
+      inputMode === "text"
+        ? "Text"
+        : typeof window !== "undefined"
+          ? getPreferredSpeechInput(window)
+          : "Audio",
+    tts: "Idle",
+    audioContext: voiceAudio.getAudioContextState(),
+    ttsError: null,
+  });
   const [openingVoiceStyleCue, setOpeningVoiceStyleCue] = useState<string>("");
   const [activeResidentAudio, setActiveResidentAudio] =
     useState<ActiveResidentAudio | null>(null);
@@ -152,22 +264,108 @@ export default function App() {
   const [debriefError, setDebriefError] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const autostartDoneRef = useRef(false);
+  const pendingTurn = useRef<AbortController | null>(null);
+  const cancelTurn = () => {
+    pendingTurn.current?.abort();
+    pendingTurn.current = null;
+    setIsThinking(false);
+  };
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY_RESIDENT, residentId);
-    } catch {
-      // ignore storage errors
-    }
-  }, [residentId]);
+    const handleDebugShortcut = (event: KeyboardEvent) => {
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "d") {
+        event.preventDefault();
+        setDebugVisible((visible) => !visible);
+      }
+    };
+    window.addEventListener("keydown", handleDebugShortcut);
+    return () => window.removeEventListener("keydown", handleDebugShortcut);
+  }, []);
+
+  const updateDiagnosticAudio = useCallback(
+    (update: Partial<DiagnosticAudioState>) => {
+      setDiagnosticAudio((current) => ({ ...current, ...update }));
+      if (typeof update.ttsMs === "number" && update.ttsTurnId) {
+        const ttsMs = Math.max(0, Math.round(update.ttsMs));
+        setTranscript((current) => current.map((turn) => {
+          if (turn.id !== update.ttsTurnId || !turn.telemetry) return turn;
+          const previous = turn.telemetry;
+          const totalWithoutTts = previous.metrics.totalReplyMs - previous.metrics.ttsMs;
+          return {
+            ...turn,
+            telemetry: {
+              ...previous,
+              metrics: {
+                ...previous.metrics,
+                ttsMs,
+                totalReplyMs: totalWithoutTts + ttsMs,
+              },
+            },
+          };
+        }));
+      }
+    },
+    []
+  );
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY_ROLE, studentRole);
-    } catch {
-      // ignore storage errors
-    }
-  }, [studentRole]);
+    updateDiagnosticAudio({
+      stt:
+        inputMode === "text"
+          ? "Text"
+          : typeof window !== "undefined"
+            ? getPreferredSpeechInput(window)
+            : "Audio",
+    });
+  }, [inputMode, updateDiagnosticAudio]);
+
+  const requestWithDiagnostics = useCallback(
+    async (endpoint: DiagnosticEndpoint, options: RequestInit) => {
+      const startedAt = performance.now();
+      try {
+        const response = await fetch(endpoint, { ...options, cache: "no-store" });
+        setDiagnosticNetwork((current) =>
+          appendDiagnosticTrace(current, {
+            endpoint,
+            status: response.status,
+            latencyMs: Math.round(performance.now() - startedAt),
+            fallback: response.ok ? "Pending" : "Unknown",
+          })
+        );
+        return response;
+      } catch (error) {
+        setDiagnosticNetwork((current) =>
+          recordDiagnosticError(
+            appendDiagnosticTrace(current, {
+              endpoint,
+              status: null,
+              latencyMs: Math.round(performance.now() - startedAt),
+              fallback: "Not used",
+            }),
+            null
+          )
+        );
+        throw error;
+      }
+    },
+    []
+  );
+
+  const recordFallbackStatus = (fallbackUsed: boolean) => {
+    setDiagnosticNetwork((current) =>
+      updateDiagnosticFallback(current, fallbackUsed ? "Used" : "Not used")
+    );
+  };
+
+  const stopSessionAudio = () => {
+    voiceAudio.stop();
+    setDiagnosticAudio((current) => ({
+      ...current,
+      tts: "Idle",
+      audioContext: voiceAudio.getAudioContextState(),
+      ttsError: null,
+    }));
+  };
 
   // Live session timer ticks ONLY during active roleplay (pauses cleanly in View 3)
   useEffect(() => {
@@ -182,6 +380,7 @@ export default function App() {
     voiceAudio.clearSessionCache();
     const fresh = createInitialState(nextResident);
     setTranscript(fresh.transcript);
+    setSessionId(null);
     setEvaluator(fresh.evaluator);
     setTrustHistory([
       {
@@ -192,7 +391,8 @@ export default function App() {
       },
     ]);
     setDistressTriggered(false);
-    setOpeningLine(RESIDENTS[nextResident].openingLine);
+    setOpeningLine("");
+    setProviderInfo(null);
     setOpeningVoiceStyleCue("");
     setActiveResidentAudio(null);
     setElapsedSeconds(0);
@@ -217,13 +417,14 @@ export default function App() {
     setStartError(null);
 
     try {
-      const res = await fetch("/api/session/start", {
+      const res = await requestWithDiagnostics("/api/session/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ residentId, studentRole }),
       });
 
       const data = (await res.json()) as {
+        sessionId?: string;
         openingLine?: string;
         trustScore?: number;
         mood?: MargaretMood;
@@ -233,18 +434,35 @@ export default function App() {
         audioBase64?: string | null;
         audioMimeType?: string | null;
         usage?: UsageMetrics;
+        provider?: string;
+        model?: string;
+        fallbackUsed?: boolean;
+        transcript?: unknown;
+        trustHistory?: unknown;
+        memoryFacts?: MemoryFact[];
+        turnCount?: number;
+        elapsedSeconds?: number;
+        distressTriggered?: boolean;
         error?: string;
       };
+      if (typeof data.fallbackUsed === "boolean") {
+        recordFallbackStatus(data.fallbackUsed);
+      }
 
       if (!res.ok) {
+        setDiagnosticNetwork((current) =>
+          recordDiagnosticError(current, res.status, data?.error)
+        );
         throw new Error(
           data?.error || "Unable to prepare the resident session right now."
         );
       }
 
-      const startLine = String(
-        data.openingLine || RESIDENTS[residentId].openingLine
-      ).trim();
+      const startLine = String(data.openingLine || "").trim();
+      if (!startLine) {
+        throw new Error("The resident opening could not be generated. Please try again.");
+      }
+      setSessionId(String(data.sessionId));
       const startTrust = clampTrust(Number(data.trustScore ?? 4));
       const moodDisplay = getMoodFromTrust(residentId, startTrust);
       const moodLevel =
@@ -264,25 +482,30 @@ export default function App() {
 
       setOpeningLine(startLine);
       setOpeningVoiceStyleCue(String(data.voiceStyleCue || ""));
+      setProviderInfo(
+        data.provider && data.model
+          ? { provider: data.provider, model: data.model }
+          : null
+      );
       setEvaluator((prev) => ({
         ...prev,
         trust: startTrust,
         moodLevel,
         moodLabel: String(data.moodLabel || moodDisplay.label),
         margaretMood: data.mood || "hesitant",
+        memoryFacts: Array.isArray(data.memoryFacts) ? data.memoryFacts : [],
+        turnCount: Number(data.turnCount ?? 0),
         sessionTokens: usage?.totalTokens ?? 0,
         inputTokens: usage?.inputTokens ?? 0,
         outputTokens: usage?.outputTokens ?? 0,
-        estimatedCostUsd: usage?.estimatedCostUsd ?? 0,
+        estimatedCostUsd: usage?.estimatedCostUsd ?? null,
       }));
       setTrustHistory([
-        {
-          turn: 0,
-          trustScore: startTrust,
-          mood: String(data.moodLabel || moodDisplay.label),
-          impactReason: "Session opening baseline",
-        },
+        ...restoreTrustHistory(data.trustHistory, residentId),
       ]);
+      setTranscript(restoreSessionTurns(data.transcript, residentId));
+      setElapsedSeconds(Number(data.elapsedSeconds ?? 0));
+      setDistressTriggered(data.distressTriggered === true);
       setActiveResidentAudio({
         id: openingAudioId,
         text: startLine,
@@ -297,6 +520,9 @@ export default function App() {
         err instanceof Error
           ? err.message
           : "Unable to connect to the simulation server. Please try again.";
+      setDiagnosticNetwork((current) =>
+        recordDiagnosticError(current, current.httpStatus, msg)
+      );
       setStartError(msg);
     } finally {
       setIsStartingSession(false);
@@ -308,9 +534,10 @@ export default function App() {
       autostartDoneRef.current = true;
       void handleStartSession();
     }
-  });
+  }, [queryInit.autostart]);
 
   const handlePracticeAgain = () => {
+    stopSessionAudio();
     resetSession(residentId);
     setScreen("brief");
   };
@@ -320,9 +547,12 @@ export default function App() {
     reason?: string,
     facilitatorMessage?: string,
     audioBase64?: string | null,
-    audioMimeType?: string | null
+    audioMimeType?: string | null,
+    turnId?: string
   ) => {
-    voiceAudio.stop();
+    stopSessionAudio();
+    if (trigger === "student") cancelTurn();
+    setActiveResidentAudio(null);
     setErrorMessage(null);
     setSafetyPauseContext({
       trigger,
@@ -330,41 +560,41 @@ export default function App() {
       facilitatorMessage,
       audioBase64: audioBase64 ?? null,
       audioMimeType: audioMimeType ?? null,
+      turnId,
     });
     setScreen("safety-pause");
   };
 
   const handleResumeFromSafetyPause = () => {
-    voiceAudio.stop();
+    setEvaluator(prev => {
+      const mood = getMoodFromTrust(residentId, prev.trust);
+      return {...prev, moodLevel:mood.level, moodLabel:mood.label,
+        margaretMood: (["defensive","hesitant","cautiously_open","reassured"] as const)[mood.level-1]};
+    });
+    stopSessionAudio();
     setErrorMessage(null);
     setScreen("roleplay");
   };
 
   const handleSendTurn = async (payload: TurnPayload) => {
     if (isThinking || isGeneratingDebrief) return;
+    if (evaluator.turnCount >= 20) {
+      setErrorMessage("20 turns completed. End the session for feedback.");
+      return;
+    }
 
     const typedText = payload.fallbackText?.trim();
     const hasAudio = Boolean(payload.audioBase64 && payload.mimeType);
     if (!hasAudio && !typedText) return;
+    if (!sessionId) {
+      setErrorMessage("Your practice session is not available. Return to the brief and start again.");
+      return;
+    }
 
     setErrorMessage(null);
     const nowSeconds = elapsedSeconds;
     const optimisticStudentId = `student-${Date.now()}`;
-
-    const historyForServer =
-      transcript.length === 0
-        ? [
-            {
-              speaker: "resident" as const,
-              text: openingLine,
-              trust: RESIDENTS[residentId].initialTrust,
-            },
-          ]
-        : transcript.map((t) => ({
-            speaker: t.speaker,
-            text: t.text,
-            trust: t.trust,
-          }));
+    const requestId = crypto.randomUUID();
 
     if (typedText) {
       const optimisticTurn: TranscriptTurn = {
@@ -380,25 +610,36 @@ export default function App() {
     }
 
     setIsThinking(true);
+    const controller = new AbortController();
+    pendingTurn.current = controller;
+    const requestStartedAt = performance.now();
 
     try {
-      const res = await fetch("/api/turn", {
+      const res = await requestWithDiagnostics("/api/turn", {
+        signal: controller.signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          sessionId,
+          requestId,
+          elapsedSeconds: nowSeconds,
           audioBase64: payload.audioBase64,
           mimeType: payload.mimeType,
           fallbackText: typedText,
-          history: historyForServer,
-          trustScore: evaluator.trust,
-          memoryFacts: evaluator.memoryFacts,
-          studentRole,
-          residentId,
+          clientSttMs: payload.sttMs,
         }),
       });
 
       const data = await res.json();
+      const requestLatencyMs = Math.round(performance.now() - requestStartedAt);
+      if (controller.signal.aborted) return;
+      if (typeof data.fallbackUsed === "boolean") {
+        recordFallbackStatus(data.fallbackUsed);
+      }
       if (!res.ok) {
+        setDiagnosticNetwork((current) =>
+          recordDiagnosticError(current, res.status, data?.error)
+        );
         throw new Error(data?.error || "Unable to get resident response.");
       }
 
@@ -421,40 +662,59 @@ export default function App() {
 
       const mergedFacts: MemoryFact[] = Array.isArray(data.memoryFacts)
         ? data.memoryFacts.slice(-12)
-        : mergeMemoryFacts(
-            evaluator.memoryFacts,
-            Array.isArray(data.new_memory_facts) ? data.new_memory_facts : [],
-            12
-          );
+        : evaluator.memoryFacts;
 
-      const responseSeconds = Math.max(nowSeconds + 2, elapsedSeconds);
-      const finalStudentText = String(
-        data.student_transcript || typedText || "(voice turn)"
-      ).trim();
-
-      const studentTurn: TranscriptTurn = {
-        id: optimisticStudentId,
-        speaker: "student",
-        text: finalStudentText,
-        timestamp: formatClock(nowSeconds),
-        seconds: nowSeconds,
-        trust: newTrust,
-        moodLevel: newMoodLevel,
-        trustDelta: delta,
-        isTurningPoint: Math.abs(delta) >= 2,
-        turningPointLabel:
-          Math.abs(delta) >= 2 ? String(data.impact_reason || "") : undefined,
-      };
+      const responseSeconds = nowSeconds;
+      const finalStudentText = String(data.student_transcript || typedText || "").trim();
+      const studentTurn: TranscriptTurn | null = finalStudentText
+        ? {
+            id: optimisticStudentId,
+            speaker: "student",
+            text: finalStudentText,
+            timestamp: formatClock(nowSeconds),
+            seconds: nowSeconds,
+            trust: newTrust,
+            moodLevel: newMoodLevel,
+            trustDelta: delta,
+            isTurningPoint: Math.abs(delta) >= 2,
+            turningPointLabel:
+              Math.abs(delta) >= 2 ? String(data.impact_reason || "") : undefined,
+          }
+        : null;
 
       const recalledLabel = data.recalled_memory
         ? String(data.recalled_memory).trim()
         : null;
       const spokenReply = String(data.spoken_reply || "").trim();
       const residentTurnId = `resident-${Date.now() + 1}`;
+      const rawMetrics = data.metrics && typeof data.metrics === "object"
+        ? data.metrics as Record<string, unknown>
+        : {};
+      const toMetric = (name: string) => Math.max(0, Math.round(Number(rawMetrics[name]) || 0));
+      const policyClauses = Array.isArray(data.policyClauses)
+        ? data.policyClauses.flatMap((clause: unknown) => {
+            if (!clause || typeof clause !== "object") return [];
+            const item = clause as Record<string, unknown>;
+            return typeof item.id === "string" && typeof item.title === "string"
+              ? [{ id: item.id, title: item.title }]
+              : [];
+          })
+        : [];
+      const turnTelemetry: TurnTelemetry = {
+        metrics: {
+          sttMs: toMetric("sttMs"),
+          ragMs: toMetric("ragMs"),
+          llmMs: toMetric("llmMs"),
+          ttsMs: 0,
+          totalReplyMs: requestLatencyMs + Math.max(0, Math.round(Number(payload.sttMs) || 0)),
+        },
+        provider: typeof data.provider === "string" ? data.provider : "Unknown",
+        model: typeof data.model === "string" ? data.model : "Unknown",
+        fallbackUsed: data.fallbackUsed === true,
+        policyClauses,
+      };
 
-      const isDistressTriggered =
-        data.student_distress_detected === true ||
-        data.margaret_mood === "paused_facilitator";
+      const isDistressTriggered = data.student_distress_detected === true;
 
       const residentTurn: TranscriptTurn = {
         id: residentTurnId,
@@ -470,15 +730,20 @@ export default function App() {
           ? String(data.voice_style_cue)
           : undefined,
         isFacilitator: isDistressTriggered,
+        telemetry: turnTelemetry,
       };
 
       setTranscript((prev) => {
-        const exists = prev.some((t) => t.id === optimisticStudentId);
-        const withStudent = exists
-          ? prev.map((t) => (t.id === optimisticStudentId ? studentTurn : t))
-          : [...prev, studentTurn];
+        const withStudent = studentTurn
+          ? prev.some((t) => t.id === optimisticStudentId)
+            ? prev.map((t) => (t.id === optimisticStudentId ? studentTurn : t))
+            : [...prev, studentTurn]
+          : prev.filter((t) => t.id !== optimisticStudentId);
         return [...withStudent, residentTurn];
       });
+      if (typeof data.provider === "string" && typeof data.model === "string") {
+        setProviderInfo({ provider: data.provider, model: data.model });
+      }
 
       const turnUsage = (data.usage ?? {}) as Partial<UsageMetrics>;
       const nextSessionTokens =
@@ -487,17 +752,18 @@ export default function App() {
         evaluator.inputTokens + (Number(turnUsage.inputTokens) || 0);
       const nextOutputTokens =
         evaluator.outputTokens + (Number(turnUsage.outputTokens) || 0);
-      const nextEstimatedCost = Number(
-        (
-          evaluator.estimatedCostUsd +
-          (Number(turnUsage.estimatedCostUsd) || 0)
-        ).toFixed(6)
-      );
+      const nextEstimatedCost =
+        evaluator.estimatedCostUsd === null || turnUsage.estimatedCostUsd == null
+          ? null
+          : Number((evaluator.estimatedCostUsd + turnUsage.estimatedCostUsd).toFixed(6));
 
       const nextSafetyStatus: "Clear" | "Check-In" = isDistressTriggered
         ? "Check-In"
         : "Clear";
-      const nextTurnCount = evaluator.turnCount + 1;
+      const nextTurnCount = Math.max(
+        evaluator.turnCount + 1,
+        Number(data.turnCount ?? 0)
+      );
 
       voiceAudio.cacheTurnAudio(
         residentTurnId,
@@ -505,15 +771,7 @@ export default function App() {
         data.audioMimeType ?? null
       );
 
-      setTrustHistory((prev) => [
-        ...prev,
-        {
-          turn: nextTurnCount,
-          trustScore: newTrust,
-          mood: newMoodLabel,
-          impactReason: String(data.impact_reason || ""),
-        },
-      ]);
+      setTrustHistory(restoreTrustHistory(data.trustHistory, residentId));
 
       if (isDistressTriggered) {
         setDistressTriggered(true);
@@ -522,18 +780,18 @@ export default function App() {
       setEvaluator({
         trust: newTrust,
         lastDelta: delta,
-        lastImpact: String(data.impact_reason || "Responded thoughtfully"),
+        lastImpact: String(data.impact_reason),
         moodLevel: newMoodLevel,
         moodLabel: newMoodLabel,
-        margaretMood: (data.margaret_mood as MargaretMood) || "hesitant",
+        margaretMood: data.margaret_mood as MargaretMood,
         detectedTone: formatToneLabel(data.tone_assessment),
-        toneNote: String(data.impact_reason || "Steady pace during care prompt"),
+        toneNote: String(data.impact_reason),
         memoryFacts: mergedFacts,
         recalledToast: recalledLabel,
         safetyStatus: nextSafetyStatus,
         safetyNote: isDistressTriggered
           ? "Paused for student wellbeing check-in"
-          : "Monitoring learner wellbeing in real time",
+          : "Safety check completed for this turn.",
         turnCount: nextTurnCount,
         sessionTokens: nextSessionTokens,
         inputTokens: nextInputTokens,
@@ -544,10 +802,11 @@ export default function App() {
       if (isDistressTriggered) {
         handleEnterSafetyPause(
           "safety-check",
-          String(data.impact_reason || "Paused for wellbeing check-in"),
+          String(data.impact_reason),
           spokenReply,
           data.audioBase64 ?? null,
-          data.audioMimeType ?? null
+          data.audioMimeType ?? null,
+          residentTurnId
         );
       } else {
         setActiveResidentAudio({
@@ -560,10 +819,17 @@ export default function App() {
         });
       }
     } catch (err) {
+      if (controller.signal.aborted) {
+        setTranscript(prev => prev.filter(t => t.id !== optimisticStudentId));
+        return;
+      }
       const msg =
         err instanceof Error
           ? err.message
           : "Connection paused while reaching the simulation server. Please try again.";
+      setDiagnosticNetwork((current) =>
+        recordDiagnosticError(current, current.httpStatus, msg)
+      );
       setErrorMessage(msg);
       if (typedText) {
         setTranscript((prev) =>
@@ -571,27 +837,41 @@ export default function App() {
         );
       }
     } finally {
-      setIsThinking(false);
+      if (pendingTurn.current === controller) cancelTurn();
     }
   };
 
-  const handleEndSession = async (allowEmptyPauseSummary = false) => {
+  const handleEndSession = async () => {
     if (isGeneratingDebrief) return;
-    const hasStudentTurn = transcript.some((t) => t.speaker === "student");
-
-    if (!hasStudentTurn && !allowEmptyPauseSummary) {
-      setErrorMessage(
-        `Share at least one response with ${RESIDENTS[residentId].name} first so we can prepare your debrief feedback.`
-      );
+    const dialogue = transcript.filter((t, i) => !t.isFacilitator && !transcript[i+1]?.isFacilitator);
+    const hasStudentTurn = dialogue.some((t) => t.speaker === "student");
+    if (!sessionId) {
+      setDebriefError("This practice is no longer active. Start a new practice to continue.");
       return;
     }
 
-    voiceAudio.stop();
+    stopSessionAudio();
     setErrorMessage(null);
     setDebriefError(null);
 
-    if (!hasStudentTurn && allowEmptyPauseSummary) {
-      setDebriefReport(buildPausedEmptyDebrief(RESIDENTS[residentId].name));
+    if (!hasStudentTurn) {
+      setDebriefReport(null);
+      setDebriefError(null);
+      setIsGeneratingDebrief(false);
+      try {
+        const response = await requestWithDiagnostics("/api/session/finish", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sessionId }),
+        });
+        if (!response.ok) {
+          const data = await response.json();
+          throw new Error(data.error || "Could not save the completed practice.");
+        }
+        setSessionId(null);
+      } catch (error) {
+        setDebriefError(error instanceof Error ? error.message : "Could not save the completed practice.");
+      }
       setScreen("debrief");
       return;
     }
@@ -602,28 +882,20 @@ export default function App() {
     setScreen("debrief");
 
     try {
-      const res = await fetch("/api/feedback", {
+      const res = await requestWithDiagnostics("/api/feedback", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          residentId,
-          durationSeconds: Math.max(1, elapsedSeconds),
-          transcript: transcript.map((t) => ({
-            speaker: t.speaker,
-            text: t.text,
-            timestamp: t.timestamp,
-            trust: t.trust,
-            trustDelta: t.trustDelta,
-            isFacilitator: t.isFacilitator,
-          })),
-          memoryFacts: evaluator.memoryFacts,
-          trustHistory,
-          distressTriggered,
-        }),
+        body: JSON.stringify({ sessionId }),
       });
 
       const data = await res.json();
+      if (typeof data.fallbackUsed === "boolean") {
+        recordFallbackStatus(data.fallbackUsed);
+      }
       if (!res.ok) {
+        setDiagnosticNetwork((current) =>
+          recordDiagnosticError(current, res.status, data?.error)
+        );
         throw new Error(
           data?.error || "Could not generate debrief feedback right now."
         );
@@ -638,20 +910,26 @@ export default function App() {
           inputTokens: prev.inputTokens + (Number(fbUsage.inputTokens) || 0),
           outputTokens:
             prev.outputTokens + (Number(fbUsage.outputTokens) || 0),
-          estimatedCostUsd: Number(
-            (
-              prev.estimatedCostUsd + (Number(fbUsage.estimatedCostUsd) || 0)
-            ).toFixed(6)
-          ),
+          estimatedCostUsd:
+            prev.estimatedCostUsd === null || fbUsage.estimatedCostUsd == null
+              ? null
+              : Number((prev.estimatedCostUsd + fbUsage.estimatedCostUsd).toFixed(6)),
         }));
+      }
+      if (typeof data.provider === "string" && typeof data.model === "string") {
+        setProviderInfo({ provider: data.provider, model: data.model });
       }
 
       setDebriefReport(data as DebriefReportData);
+      setSessionId(null);
     } catch (err) {
       const msg =
         err instanceof Error
           ? err.message
           : "Unable to generate debrief report. Please try again.";
+      setDiagnosticNetwork((current) =>
+        recordDiagnosticError(current, current.httpStatus, msg)
+      );
       setDebriefError(msg);
     } finally {
       setIsGeneratingDebrief(false);
@@ -664,6 +942,8 @@ export default function App() {
         <ScenarioBrief
           residentId={residentId}
           studentRole={studentRole}
+          speechLocale={speechLocale}
+          ttsEngine={ttsEngine}
           useTextFallback={inputMode === "text"}
           isStartingSession={isStartingSession}
           startError={startError}
@@ -672,6 +952,8 @@ export default function App() {
             setInputMode((prev) => (prev === "text" ? "voice" : "text"))
           }
           onChangeStudentRole={setStudentRole}
+          onChangeSpeechLocale={setSpeechLocale}
+          onChangeTtsEngine={setTtsEngine}
           onOpenLibrary={() => setLibraryOpen(true)}
           onOpenHowItWorks={() => setHowItWorksOpen(true)}
           onOpenPortraitStudy={() => setPortraitStudyOpen(true)}
@@ -682,10 +964,13 @@ export default function App() {
       {screen === "roleplay" && (
         <LiveRoleplayStudio
           residentId={residentId}
+          speechLocale={speechLocale}
+          ttsEngine={ttsEngine}
           elapsedSeconds={elapsedSeconds}
           openingLine={openingLine}
           openingVoiceStyleCue={openingVoiceStyleCue}
           activeResidentAudio={activeResidentAudio}
+          providerInfo={providerInfo}
           transcript={transcript}
           evaluator={evaluator}
           isThinking={isThinking}
@@ -700,10 +985,12 @@ export default function App() {
           }
           onChangeInputMode={setInputMode}
           onSendTurn={(payload) => void handleSendTurn(payload)}
+          onDiagnosticAudioChange={updateDiagnosticAudio}
           onOpenSafetyPause={() => handleEnterSafetyPause("student")}
-          onEndSession={() => void handleEndSession(false)}
+          onEndSession={() => void handleEndSession()}
           onBackToBrief={() => {
-            voiceAudio.stop();
+            cancelTurn();
+            stopSessionAudio();
             setScreen("brief");
           }}
         />
@@ -714,11 +1001,13 @@ export default function App() {
           residentId={residentId}
           elapsedSeconds={elapsedSeconds}
           pauseContext={safetyPauseContext}
+          speechLocale={speechLocale}
+          onDiagnosticAudioChange={updateDiagnosticAudio}
           isGeneratingDebrief={isGeneratingDebrief}
           errorMessage={errorMessage}
           onDismissError={() => setErrorMessage(null)}
           onResumeSession={handleResumeFromSafetyPause}
-          onExitToSummary={() => void handleEndSession(true)}
+          onExitToSummary={() => void handleEndSession()}
         />
       )}
 
@@ -730,7 +1019,7 @@ export default function App() {
           report={debriefReport}
           isLoading={isGeneratingDebrief}
           errorMessage={debriefError}
-          onRetry={() => void handleEndSession(true)}
+          onRetry={() => void handleEndSession()}
           onViewTranscript={() => setScreen("review")}
           onPracticeAgain={handlePracticeAgain}
         />
@@ -766,6 +1055,19 @@ export default function App() {
         open={howItWorksOpen}
         onClose={() => setHowItWorksOpen(false)}
       />
+      {debugVisible && (
+        <DiagnosticOverlay
+          providerInfo={providerInfo}
+          network={diagnosticNetwork}
+          audio={diagnosticAudio}
+          turn={evaluator.turnCount}
+          trust={evaluator.trust}
+          mood={evaluator.moodLabel}
+          distressFlag={distressTriggered}
+          memoryCount={evaluator.memoryFacts.length}
+          telemetry={[...transcript].reverse().find((turn) => turn.telemetry)?.telemetry ?? null}
+        />
+      )}
     </>
   );
 }

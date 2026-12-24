@@ -131,7 +131,7 @@ export function HowItWorksModal({ open, onClose }: HowItWorksModalProps) {
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
           <span className="text-[12px] text-on-surface-variant">
-            Fictional Training Simulation · No Real Data
+            Fictional Training Simulation • No Real Data
           </span>
           <button
             type="button"

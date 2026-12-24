@@ -1,7 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  buildPausedEmptyDebrief,
   buildTrustCurve,
   clampTrust,
   filterTimelineTurns,
@@ -139,15 +138,6 @@ describe("CareVoice simulationLogic", () => {
     assert.equal(isNearBottom(0, 300, 300), true);
     assert.equal(isNearBottom(460, 300, 800, 56), true);
     assert.equal(isNearBottom(200, 300, 800, 56), false);
-  });
-
-  it("builds a grounded paused summary when exited before first turn", () => {
-    const summary = buildPausedEmptyDebrief("Margaret");
-    assert.equal(summary.summary_headline, "Session paused for reflection");
-    assert.match(summary.summary_overview, /Margaret/);
-    assert.equal(summary.memorable_moment, null);
-    assert.equal(summary.pillars.communication.quote, null);
-    assert.equal(summary.pillars.dignity.rating, "Strong");
   });
 
   it("formats clocks and readable/short durations cleanly including 0s", () => {

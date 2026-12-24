@@ -27,9 +27,6 @@ export const RESIDENTS: Record<"margaret" | "arthur" | "lakshmi", ResidentProfil
     initialTrust: 4,
     initialMoodLevel: 2,
     initialMoodLabel: "Hesitant",
-    openingLine:
-      "Oh, I really don't want a shower right now, dear. It's far too cold in there.",
-    seedAnchors: [],
   },
   arthur: {
     id: "arthur",
@@ -49,9 +46,6 @@ export const RESIDENTS: Record<"margaret" | "arthur" | "lakshmi", ResidentProfil
     initialTrust: 4,
     initialMoodLevel: 2,
     initialMoodLabel: "Guarded",
-    openingLine:
-      "I've washed myself for eighty years, thank you very much. I don't need someone hovering over me.",
-    seedAnchors: [],
   },
   lakshmi: {
     id: "lakshmi",
@@ -71,9 +65,6 @@ export const RESIDENTS: Record<"margaret" | "arthur" | "lakshmi", ResidentProfil
     initialTrust: 5,
     initialMoodLevel: 2,
     initialMoodLabel: "Hesitant",
-    openingLine:
-      "Please knock gently and let me know before you step closer.",
-    seedAnchors: [],
   },
 };
 

@@ -6,6 +6,7 @@ interface ResidentAvatarProps {
   alt: string;
   className?: string;
   fallbackTextClass?: string;
+  ariaHidden?: boolean;
 }
 
 export function ResidentAvatar({
@@ -14,6 +15,7 @@ export function ResidentAvatar({
   alt,
   className = "w-full h-full object-cover",
   fallbackTextClass = "text-[22px]",
+  ariaHidden,
 }: ResidentAvatarProps) {
   const [hasError, setHasError] = useState(false);
 
@@ -26,7 +28,8 @@ export function ResidentAvatar({
       <div
         role="img"
         aria-label={alt}
-        className={`bg-primary-container text-primary border border-outline flex items-center justify-center font-headline font-medium select-none ${className}`}
+        aria-hidden={ariaHidden}
+        className={`rounded-full overflow-hidden bg-primary-container text-primary border border-outline flex items-center justify-center font-headline font-medium select-none ${className}`}
       >
         <span className={fallbackTextClass}>
           {(name || "R").slice(0, 1).toUpperCase()}
@@ -39,6 +42,7 @@ export function ResidentAvatar({
     <img
       src={src}
       alt={alt}
+      aria-hidden={ariaHidden}
       referrerPolicy="no-referrer"
       onError={() => setHasError(true)}
       className={className}

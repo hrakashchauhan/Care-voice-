@@ -1,6 +1,5 @@
 import {
   ActiveResidentId,
-  DebriefReportData,
   MemoryFact,
   MoodLevel,
   ToneAssessment,
@@ -116,35 +115,6 @@ export function isNearBottom(
 ): boolean {
   if (scrollHeight <= clientHeight) return true;
   return scrollHeight - (scrollTop + clientHeight) <= threshold;
-}
-
-export function buildPausedEmptyDebrief(residentName: string): DebriefReportData {
-  return {
-    summary_headline: "Session paused for reflection",
-    summary_overview: `You stepped out safely before sharing a spoken turn with ${residentName}. Take a calm breath and restart whenever you feel ready to practice again.`,
-    memorable_moment: null,
-    pillars: {
-      communication: {
-        rating: "Developing",
-        coaching: `No spoken or typed turns were exchanged with ${residentName} before pausing.`,
-        quote: null,
-        tip: "Begin with your name and an unhurried, reassuring opening.",
-      },
-      consent: {
-        rating: "Developing",
-        coaching: "Seeking permission before beginning personal care helps reduce initial anxiety.",
-        quote: null,
-        tip: "Offer one small, low-pressure choice to invite consent.",
-      },
-      dignity: {
-        rating: "Strong",
-        coaching: "Using Safety Pause whenever needed supports grounded, mindful clinical practice.",
-        quote: null,
-        tip: "Take your time—pacing yourself keeps resident care dignified.",
-      },
-    },
-    key_takeaway: `Self-pacing matters—return to ${residentName} whenever you are ready to practice an unhurried opening.`,
-  };
 }
 
 export function formatClock(seconds: number): string {

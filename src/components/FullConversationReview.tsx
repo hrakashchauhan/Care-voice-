@@ -13,6 +13,7 @@ import {
 } from "../utils/simulationLogic";
 import { voiceAudio } from "../utils/audio";
 import { ResidentAvatar } from "./ResidentAvatar";
+import { SimulationNotice } from "./SimulationNotice";
 
 interface FullConversationReviewProps {
   residentId: ActiveResidentId;
@@ -79,7 +80,7 @@ export function FullConversationReview({
   };
 
   return (
-    <div className="min-h-[100dvh] overflow-y-auto overflow-x-hidden flex flex-col carevoice-canvas">
+    <div className="review-page min-h-[100dvh] overflow-y-auto overflow-x-hidden flex flex-col carevoice-canvas">
       {/* Header Bar */}
       <header className="w-full border-b border-outline bg-surface-container sticky top-0 z-30 shrink-0">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
@@ -91,7 +92,7 @@ export function FullConversationReview({
                 voiceAudio.stop();
                 onBackToDebrief();
               }}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-recessed text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0"
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-recessed text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer shrink-0"
             >
               <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span className="sm:hidden">Back</span>
@@ -113,8 +114,8 @@ export function FullConversationReview({
             >
               {(
                 [
-                  { key: "all", label: "All Moments" },
-                  { key: "turning", label: "Key Turning Points" },
+                  { key: "all", label: "All" },
+                  { key: "turning", label: "Turning Points" },
                   { key: "memory", label: "Memory Checks" },
                 ] as const
               ).map((tab) => {
@@ -142,7 +143,7 @@ export function FullConversationReview({
               type="button"
               aria-label="Export PDF"
               onClick={handleExportPdf}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-full border border-outline-variant bg-surface-container hover:bg-surface-recessed text-on-surface text-[12px] sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer"
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-full border border-outline-variant bg-surface-container hover:bg-surface-recessed text-on-surface text-[12px] sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer"
             >
               <FileText className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
               <span className="sm:hidden">PDF</span>
@@ -156,7 +157,7 @@ export function FullConversationReview({
                 voiceAudio.stop();
                 onPracticeAgain();
               }}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-[12px] sm:text-[13px] font-medium whitespace-nowrap shadow-sm transition-colors cursor-pointer"
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-[12px] sm:text-[13px] font-medium whitespace-nowrap shadow-sm transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span className="sm:hidden">Again</span>
@@ -164,6 +165,7 @@ export function FullConversationReview({
             </button>
           </div>
         </div>
+        <SimulationNotice />
       </header>
 
       {/* Mobile / Tablet Filter Strip */}
@@ -177,7 +179,7 @@ export function FullConversationReview({
             [
               { key: "all", label: "All" },
               { key: "turning", label: "Turning Points" },
-              { key: "memory", label: "Memory" },
+              { key: "memory", label: "Memory Checks" },
             ] as const
           ).map((tab) => (
             <button
@@ -186,7 +188,7 @@ export function FullConversationReview({
               role="tab"
               aria-selected={filter === tab.key}
               onClick={() => setFilter(tab.key)}
-              className={`min-h-[36px] px-2.5 py-1.5 rounded-full text-[12px] font-medium whitespace-nowrap cursor-pointer ${
+              className={`min-h-[44px] px-2.5 py-1.5 rounded-full text-[12px] font-medium whitespace-nowrap cursor-pointer ${
                 filter === tab.key
                   ? "bg-surface-container text-on-surface shadow-sm"
                   : "text-on-surface-variant"
@@ -200,6 +202,11 @@ export function FullConversationReview({
 
       {/* Centered Two-Column Layout */}
       <main className="flex-1 w-full max-w-[960px] mx-auto px-4 sm:px-6 py-5 sm:py-8 grid grid-cols-1 lg:grid-cols-[68fr_32fr] gap-5 sm:gap-6 items-start">
+        <div className="review-intro lg:col-span-2">
+          <span className="eyebrow">SESSION RECORD</span>
+          <h2>The conversation, revisited.</h2>
+          <p>Read back at your own pace. Notice what you said and how it was received.</p>
+        </div>
         {/* Chronological Timeline */}
         <section
           className="bg-surface-container border border-outline rounded-[20px] sm:rounded-[24px] carevoice-card p-5 sm:p-8 flex flex-col gap-5"
@@ -217,15 +224,19 @@ export function FullConversationReview({
           {filteredTurns.length === 0 ? (
             <div className="py-10 text-center flex flex-col items-center gap-2">
               <p className="text-[14px] text-on-surface-variant">
-                No moments match this filter in your session yet.
+                {transcript.length === 0
+                  ? "No conversation turns were captured during this session."
+                  : "No moments match this filter in your session yet."}
               </p>
-              <button
-                type="button"
-                onClick={() => setFilter("all")}
-                className="text-[13px] font-medium text-primary underline underline-offset-4 cursor-pointer min-h-[36px]"
-              >
-                Show all moments
-              </button>
+              {transcript.length > 0 && filter !== "all" && (
+                <button
+                  type="button"
+                  onClick={() => setFilter("all")}
+                  className="text-[13px] font-medium text-primary underline underline-offset-4 cursor-pointer min-h-[44px]"
+                >
+                  Show all moments
+                </button>
+              )}
             </div>
           ) : (
             <div className="flex flex-col gap-5">
@@ -396,7 +407,7 @@ export function FullConversationReview({
                 </span>
               </div>
               <div className="flex items-center justify-between py-2.5 border-b border-outline-recessed text-[13px]">
-                <span className="text-on-surface-variant">Final Trust</span>
+                <span className="text-on-surface-variant">{transcript.length ? "Final trust" : "Starting trust"}</span>
                 <span className="font-medium text-on-success-container tabular-nums">
                   {finalTrust} / 10
                 </span>
@@ -410,7 +421,7 @@ export function FullConversationReview({
                       : "text-on-warning-container"
                   }`}
                 >
-                  {safetyStatus === "Clear" ? "All Clear" : "Check-In"}
+                  {transcript.length === 0 ? "No turns assessed" : safetyStatus === "Clear" ? "No pause triggered" : "Check-in"}
                 </span>
               </div>
             </div>
@@ -444,9 +455,6 @@ export function FullConversationReview({
               )}
             </div>
           </div>
-          <p className="text-[12px] text-on-surface-variant text-center">
-            Fictional Training Simulation · No Real Data
-          </p>
         </aside>
       </main>
     </div>

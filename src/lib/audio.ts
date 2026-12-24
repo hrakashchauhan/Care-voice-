@@ -2,6 +2,16 @@ import { ActiveResidentId, MoodLevel } from "../types/carevoice";
 
 export const MIN_RECORDING_MS = 400;
 
+export function sanitizeVerbatimDialogue(rawText: string): string {
+  return rawText
+    .replace(/\[[^\]]*\]|\([^)]*\)|\*[^*]+\*/g, " ")
+    .replace(/^(?:say|speak|whisper|reply)\s+[a-z ,]+:\s*/i, "")
+    .replace(/^(?:margaret|arthur|facilitator|simulation facilitator)\s*:\s*/i, "")
+    .replace(/\s+/g, " ")
+    .replace(/^[“"'`]+|[”"'`]+$/g, "")
+    .trim();
+}
+
 export interface PlaybackState {
   isPlaying: boolean;
   progress: number;
@@ -9,6 +19,10 @@ export interface PlaybackState {
   duration: number;
   usingFallback: boolean;
   activeTurnId?: string | null;
+  ttsEngine?: "AudioClip" | "Kokoro" | "SpeechSynth" | "Idle";
+  ttsError?: string | null;
+  ttsMs?: number;
+  ttsTurnId?: string | null;
 }
 
 export interface RecordedAudioResult {
@@ -16,6 +30,8 @@ export interface RecordedAudioResult {
   mimeType: string;
   durationMs: number;
   tooShort: boolean;
+  fallbackText?: string;
+  sttMs?: number;
 }
 
 export interface MicRecorderSession {
@@ -24,9 +40,66 @@ export interface MicRecorderSession {
   cancel: () => void;
 }
 
+interface SpeechRecognitionAlternativeLike {
+  transcript?: string;
+}
+
+interface SpeechRecognitionResultLike extends ArrayLike<SpeechRecognitionAlternativeLike> {
+  isFinal?: boolean;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex?: number;
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((event: unknown) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
+
 export function isAccidentalShortTap(durationMs: number): boolean {
   if (!Number.isFinite(durationMs)) return true;
   return durationMs < MIN_RECORDING_MS;
+}
+
+export function supportsSpeechRecognition(target: object | null): boolean {
+  if (!target) return false;
+  const browser = target as {
+    SpeechRecognition?: unknown;
+    webkitSpeechRecognition?: unknown;
+  };
+  return (
+    typeof browser.SpeechRecognition === "function" ||
+    typeof browser.webkitSpeechRecognition === "function"
+  );
+}
+
+export function getPreferredSpeechInput(target: object | null): "WebSpeech" | "Audio" {
+  return supportsSpeechRecognition(target) ? "WebSpeech" : "Audio";
+}
+
+export function extractFinalSpeechText(
+  results: ArrayLike<SpeechRecognitionResultLike>,
+  resultIndex = 0
+): string {
+  const finalParts: string[] = [];
+  for (let index = Math.max(0, resultIndex); index < results.length; index += 1) {
+    const result = results[index];
+    if (!result?.isFinal) continue;
+    const text = result[0]?.transcript?.trim();
+    if (text) finalParts.push(text);
+  }
+  return finalParts.join(" ").trim();
 }
 
 export function pickSupportedRecorderMime(
@@ -106,9 +179,18 @@ class VoiceAudioController {
   private currentAmp = 0;
 
   // Caches raw audio clips cleanly by turnId and line key
-  private turnClipCache = new Map<string, { audioBase64: string; mimeType: string }>();
+  private turnClipCache = new Map<string, {
+    audioBase64: string;
+    mimeType: string;
+    engine: "AudioClip" | "Kokoro";
+  }>();
   private lineUrlCache = new Map<string, string>();
   private turnUrlCache = new Map<string, string>();
+  private kokoroModelPromise: Promise<import("kokoro-js").KokoroTTS> | null = null;
+
+  getAudioContextState(): "running" | "suspended" {
+    return this.audioCtx?.state === "running" ? "running" : "suspended";
+  }
 
   private getOrCreateAudioContext(): AudioContext | null {
     if (typeof window === "undefined") return null;
@@ -169,12 +251,14 @@ class VoiceAudioController {
   cacheTurnAudio(
     turnId: string,
     audioBase64: string | null | undefined,
-    mimeType: string | null | undefined
+    mimeType: string | null | undefined,
+    engine: "AudioClip" | "Kokoro" = "AudioClip"
   ): void {
     if (!turnId || !audioBase64) return;
     this.turnClipCache.set(turnId, {
       audioBase64,
       mimeType: mimeType || "audio/wav",
+      engine,
     });
   }
 
@@ -195,7 +279,9 @@ class VoiceAudioController {
     this.turnUrlCache.clear();
   }
 
+  private playbackId = 0;
   stop(): void {
+    this.playbackId++;
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -250,9 +336,13 @@ class VoiceAudioController {
 
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const chosenMime = pickSupportedRecorderMime();
-    const recorder = chosenMime
-      ? new MediaRecorder(stream, { mimeType: chosenMime })
-      : new MediaRecorder(stream);
+    let recorder: MediaRecorder;
+    try {
+      recorder = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
+    } catch (error) {
+      stream.getTracks().forEach(track => track.stop());
+      throw error;
+    }
 
     const chunks: BlobPart[] = [];
     recorder.ondataavailable = (ev) => {
@@ -318,7 +408,12 @@ class VoiceAudioController {
       this.emitAmplitude(0);
     };
 
-    recorder.start(150);
+    try {
+      recorder.start(150);
+    } catch (error) {
+      cleanupStream();
+      throw error;
+    }
 
     return {
       startedAt,
@@ -393,6 +488,142 @@ class VoiceAudioController {
     };
   }
 
+  async startVoiceCapture(locale: string = "en-AU"): Promise<MicRecorderSession> {
+    const speechWindow =
+      typeof window === "undefined"
+        ? null
+        : (window as Window & {
+            SpeechRecognition?: SpeechRecognitionConstructor;
+            webkitSpeechRecognition?: SpeechRecognitionConstructor;
+          });
+    const RecognitionConstructor =
+      speechWindow?.SpeechRecognition || speechWindow?.webkitSpeechRecognition;
+    const speechStartedAt = performance.now();
+    let recognition: SpeechRecognitionLike | null = null;
+    let recognitionStarted = false;
+    let recognitionFailed = false;
+    let recognitionEnded = false;
+    let recognizedText = "";
+    let finishRecognition: (() => void) | null = null;
+    const recognitionEndedPromise = new Promise<void>((resolve) => {
+      finishRecognition = resolve;
+    });
+
+    if (RecognitionConstructor) {
+      try {
+        recognition = new RecognitionConstructor();
+        recognition.lang = locale;
+        recognition.continuous = true;
+        recognition.interimResults = false;
+        recognition.onresult = (event) => {
+          const speechEvent = event as SpeechRecognitionEventLike;
+          const nextText = extractFinalSpeechText(
+            speechEvent.results,
+            speechEvent.resultIndex ?? 0
+          );
+          if (nextText) {
+            recognizedText = [recognizedText, nextText].filter(Boolean).join(" ");
+          }
+        };
+        recognition.onerror = () => {
+          recognitionFailed = true;
+        };
+        recognition.onend = () => {
+          recognitionEnded = true;
+          finishRecognition?.();
+        };
+        recognition.start();
+        recognitionStarted = true;
+      } catch {
+        recognitionFailed = true;
+        recognition = null;
+      }
+    }
+
+    let recorderSession: MicRecorderSession | null = null;
+    try {
+      recorderSession = await this.startMicRecording();
+    } catch (error) {
+      if (!recognitionStarted || (error instanceof DOMException && error.name === "NotAllowedError")) {
+        recognition?.abort();
+        throw error;
+      }
+    }
+
+    if (!recognitionStarted && !recorderSession) {
+      throw new Error("Voice input is unavailable in this browser.");
+    }
+
+    const startedAt = recorderSession?.startedAt ?? speechStartedAt;
+    let cancelled = false;
+    return {
+      startedAt,
+      stop: async () => {
+        const durationMs = performance.now() - startedAt;
+        let recognitionStoppedAt: number | null = null;
+        let audioPromise: Promise<RecordedAudioResult | null> = Promise.resolve(null);
+        if (recorderSession) audioPromise = recorderSession.stop();
+
+        if (recognition && recognitionStarted && !recognitionEnded) {
+          try {
+            recognitionStoppedAt = performance.now();
+            recognition.stop();
+          } catch {
+            recognitionFailed = true;
+          }
+        } else {
+          finishRecognition?.();
+        }
+
+        await Promise.race([
+          recognitionEndedPromise,
+          new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+        ]);
+        const sttMs = recognitionStoppedAt === null
+          ? 0
+          : Math.max(0, Math.round(performance.now() - recognitionStoppedAt));
+        const recordedAudio = await audioPromise;
+        if (cancelled) return null;
+
+        const tooShort = isAccidentalShortTap(durationMs);
+        if (tooShort) {
+          return {
+            audioBase64: "",
+            mimeType: recordedAudio?.mimeType || "audio/webm",
+            durationMs,
+            tooShort: true,
+          };
+        }
+
+        if (recognizedText.trim() && !recognitionFailed) {
+          return {
+            audioBase64:
+              recordedAudio && !recordedAudio.tooShort
+                ? recordedAudio.audioBase64
+                : "",
+            mimeType: recordedAudio?.mimeType || "text/plain",
+            durationMs,
+            tooShort: false,
+            fallbackText: recognizedText.trim(),
+            sttMs,
+          };
+        }
+        if (recordedAudio) return { ...recordedAudio, durationMs, tooShort: false };
+        return null;
+      },
+      cancel: () => {
+        cancelled = true;
+        try {
+          recognition?.abort();
+        } catch {
+          recognitionFailed = true;
+        }
+        recorderSession?.cancel();
+        finishRecognition?.();
+      },
+    };
+  }
+
   async playAudioBase64(
     text: string,
     residentId: ActiveResidentId,
@@ -400,26 +631,53 @@ class VoiceAudioController {
     audioBase64: string | null | undefined,
     mimeType: string | null | undefined,
     onState: (state: PlaybackState) => void,
-    options?: { turnId?: string; isFacilitator?: boolean }
+    options?: {
+      turnId?: string;
+      isFacilitator?: boolean;
+      ttsEngine?: "system" | "kokoro";
+      speechLocale?: string;
+      ttsError?: string;
+      generatedByKokoro?: boolean;
+      ttsMs?: number;
+    }
   ): Promise<void> {
     this.stop();
 
     const turnId = options?.turnId ?? null;
     if (turnId && audioBase64) {
-      this.cacheTurnAudio(turnId, audioBase64, mimeType);
+      this.cacheTurnAudio(
+        turnId,
+        audioBase64,
+        mimeType,
+        options?.generatedByKokoro ? "Kokoro" : "AudioClip"
+      );
     }
 
     const effectiveClip =
       audioBase64
-        ? { audioBase64, mimeType: mimeType || "audio/wav" }
+        ? {
+            audioBase64,
+            mimeType: mimeType || "audio/wav",
+            engine: options?.generatedByKokoro ? "Kokoro" as const : "AudioClip" as const,
+          }
         : turnId
         ? this.turnClipCache.get(turnId)
         : undefined;
 
     if (!effectiveClip?.audioBase64) {
-      this.speakBrowserFallback(text, residentId, onState, options);
+      if (options?.ttsEngine === "kokoro" && options.speechLocale !== "hi-IN") {
+        await this.speakWithKokoro(text, residentId, moodLevel, onState, options);
+        return;
+      }
+      this.speakBrowserFallback(text, residentId, onState, {
+        ...options,
+        ttsError: options?.ttsEngine === "kokoro" && options.speechLocale === "hi-IN"
+          ? "Kokoro voice is not enabled for Hindi; using the selected system voice."
+          : options?.ttsError,
+      });
       return;
     }
+    const playbackEngine = effectiveClip.engine;
 
     // Prefer Web Audio API AudioBufferSourceNode + AnalyserNode for reactive rings/equalizer
     const ctx = this.getOrCreateAudioContext();
@@ -462,6 +720,10 @@ class VoiceAudioController {
             duration,
             usingFallback: false,
             activeTurnId: turnId,
+            ttsEngine: playbackEngine,
+            ttsError: null,
+            ttsMs: options?.ttsMs ?? 0,
+            ttsTurnId: turnId,
           });
           this.rafId = requestAnimationFrame(tickPlayback);
         };
@@ -481,6 +743,10 @@ class VoiceAudioController {
             duration,
             usingFallback: false,
             activeTurnId: null,
+            ttsEngine: playbackEngine,
+            ttsError: null,
+            ttsMs: options?.ttsMs ?? 0,
+            ttsTurnId: turnId,
           });
         };
 
@@ -519,7 +785,12 @@ class VoiceAudioController {
     residentId: ActiveResidentId,
     moodLevel: MoodLevel,
     onState: (state: PlaybackState) => void,
-    options?: { voiceStyleCue?: string; isFacilitator?: boolean }
+    options?: {
+      voiceStyleCue?: string;
+      isFacilitator?: boolean;
+      ttsEngine?: "system" | "kokoro";
+      speechLocale?: string;
+    }
   ): Promise<void> {
     const cached = this.turnClipCache.get(turnId);
     if (cached) {
@@ -530,7 +801,13 @@ class VoiceAudioController {
         cached.audioBase64,
         cached.mimeType,
         onState,
-        { turnId, isFacilitator: options?.isFacilitator }
+        {
+          turnId,
+          isFacilitator: options?.isFacilitator,
+          ttsEngine: options?.ttsEngine,
+          speechLocale: options?.speechLocale,
+          generatedByKokoro: cached.engine === "Kokoro",
+        }
       );
       return;
     }
@@ -541,7 +818,12 @@ class VoiceAudioController {
       moodLevel,
       onState,
       options?.voiceStyleCue,
-      { turnId, isFacilitator: options?.isFacilitator }
+      {
+        turnId,
+        isFacilitator: options?.isFacilitator,
+        ttsEngine: options?.ttsEngine,
+        speechLocale: options?.speechLocale,
+      }
     );
   }
 
@@ -551,7 +833,12 @@ class VoiceAudioController {
     moodLevel: MoodLevel,
     onState: (state: PlaybackState) => void,
     voiceStyleCue?: string,
-    options?: { turnId?: string; isFacilitator?: boolean }
+    options?: {
+      turnId?: string;
+      isFacilitator?: boolean;
+      ttsEngine?: "system" | "kokoro";
+      speechLocale?: string;
+    }
   ): Promise<void> {
     this.stop();
 
@@ -565,41 +852,106 @@ class VoiceAudioController {
         clip.audioBase64,
         clip.mimeType,
         onState,
-        { turnId, isFacilitator: options?.isFacilitator }
+        {
+          turnId,
+          isFacilitator: options?.isFacilitator,
+          ttsEngine: options?.ttsEngine,
+          speechLocale: options?.speechLocale,
+          generatedByKokoro: clip.engine === "Kokoro",
+        }
       );
       return;
     }
 
+    await this.playAudioBase64(
+      text,
+      residentId,
+      moodLevel,
+      null,
+      null,
+      onState,
+      { ...options, turnId }
+    );
+  }
+
+  private async speakWithKokoro(
+    text: string,
+    residentId: ActiveResidentId,
+    moodLevel: MoodLevel,
+    onState: (state: PlaybackState) => void,
+    options: {
+      turnId?: string;
+      isFacilitator?: boolean;
+      ttsEngine?: "system" | "kokoro";
+      speechLocale?: string;
+      ttsError?: string;
+      generatedByKokoro?: boolean;
+    }
+  ): Promise<void> {
+    const cleanText = sanitizeVerbatimDialogue(text);
+    const playbackId = this.playbackId;
+    const ttsStartedAt = performance.now();
+    const duration = Math.max(2.5, Math.min(10, cleanText.split(/\s+/).length * 0.42));
+    onState({
+      isPlaying: true,
+      progress: 0,
+      currentTime: 0,
+      duration,
+      usingFallback: true,
+      activeTurnId: options.turnId ?? null,
+      ttsEngine: "Kokoro",
+      ttsError: null,
+    });
+
     try {
-      const res = await fetch("/api/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text,
-          residentId,
-          moodLevel,
-          voiceStyleCue,
-          isFacilitator: Boolean(options?.isFacilitator),
-        }),
+      if (!cleanText) throw new Error("No clean dialogue was available for local speech.");
+      if (!this.kokoroModelPromise) {
+        this.kokoroModelPromise = import("kokoro-js").then(({ KokoroTTS }) =>
+          KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
+            dtype: "q8",
+            device: "wasm",
+          })
+        );
+      }
+      const model = await this.kokoroModelPromise;
+      const generatedAudio = await model.generate(cleanText, {
+        voice: residentId === "arthur" ? "bm_george" : "bf_emma",
       });
-      if (!res.ok) {
-        throw new Error("TTS unavailable");
-      }
-      const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
-      if (!data.audioBase64) {
-        throw new Error("Missing audio data");
-      }
+      if (playbackId !== this.playbackId) return;
+      const audioBase64 = await blobToBase64(generatedAudio.toBlob());
+      if (playbackId !== this.playbackId) return;
+      const ttsMs = Math.round(performance.now() - ttsStartedAt);
+      onState({
+        isPlaying: true,
+        progress: 0,
+        currentTime: 0,
+        duration,
+        usingFallback: true,
+        activeTurnId: options.turnId ?? null,
+        ttsEngine: "Kokoro",
+        ttsError: null,
+        ttsMs,
+        ttsTurnId: options.turnId ?? null,
+      });
       await this.playAudioBase64(
-        text,
+        cleanText,
         residentId,
         moodLevel,
-        data.audioBase64,
-        data.mimeType || "audio/wav",
+        audioBase64,
+        "audio/wav",
         onState,
-        options
+        { ...options, ttsEngine: "kokoro", generatedByKokoro: true, ttsMs }
       );
-    } catch {
-      this.speakBrowserFallback(text, residentId, onState, options);
+    } catch (error) {
+      if (playbackId !== this.playbackId) return;
+      this.kokoroModelPromise = null;
+      const ttsError = error instanceof Error
+        ? `Kokoro unavailable; using system voice. ${error.message}`
+        : "Kokoro unavailable; using system voice.";
+      this.speakBrowserFallback(text, residentId, onState, {
+        ...options,
+        ttsError,
+      });
     }
   }
 
@@ -608,7 +960,14 @@ class VoiceAudioController {
     text: string,
     residentId: ActiveResidentId,
     onState: (state: PlaybackState) => void,
-    options?: { turnId?: string; isFacilitator?: boolean }
+    options?: {
+      turnId?: string;
+      isFacilitator?: boolean;
+      ttsError?: string;
+      speechLocale?: string;
+      generatedByKokoro?: boolean;
+      ttsMs?: number;
+    }
   ): Promise<void> {
     const audio = new Audio(objectUrl);
     this.audioEl = audio;
@@ -628,6 +987,10 @@ class VoiceAudioController {
         duration: dur,
         usingFallback: false,
         activeTurnId: turnId,
+        ttsEngine: options?.generatedByKokoro ? "Kokoro" : "AudioClip",
+        ttsError: null,
+        ttsMs: options?.ttsMs ?? 0,
+        ttsTurnId: turnId,
       });
       if (!this.audioEl.paused) {
         this.rafId = requestAnimationFrame(updateProgress);
@@ -648,6 +1011,10 @@ class VoiceAudioController {
         duration: dur,
         usingFallback: false,
         activeTurnId: null,
+        ttsEngine: options?.generatedByKokoro ? "Kokoro" : "AudioClip",
+        ttsError: null,
+        ttsMs: options?.ttsMs ?? 0,
+        ttsTurnId: turnId,
       });
     };
     audio.onerror = () => {
@@ -672,7 +1039,12 @@ class VoiceAudioController {
     text: string,
     residentId: ActiveResidentId,
     onState: (state: PlaybackState) => void,
-    options?: { turnId?: string; isFacilitator?: boolean }
+    options?: {
+      turnId?: string;
+      isFacilitator?: boolean;
+      speechLocale?: string;
+      ttsError?: string;
+    }
   ) {
     const turnId = options?.turnId ?? null;
     const estDuration = Math.max(2.5, Math.min(10, text.split(/\s+/).length * 0.42));
@@ -684,23 +1056,36 @@ class VoiceAudioController {
         duration: estDuration,
         usingFallback: true,
         activeTurnId: null,
+        ttsEngine: "SpeechSynth",
+        ttsError: options?.ttsError ?? "Speech synthesis is unavailable in this browser.",
+        ttsTurnId: turnId,
       });
       return;
     }
 
+    const playbackId = this.playbackId;
     const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = options?.speechLocale ?? "en-AU";
     utterance.rate = options?.isFacilitator ? 0.94 : residentId === "arthur" ? 0.9 : 0.86;
     utterance.pitch = options?.isFacilitator ? 0.98 : residentId === "arthur" ? 0.84 : 1.02;
 
     const voices = window.speechSynthesis.getVoices();
-    const preferred = voices.find((v) =>
-      residentId === "arthur" && !options?.isFacilitator
-        ? /male|david|daniel|oliver|george/i.test(v.name)
-        : /female|samantha|karen|victoria|kate|moira/i.test(v.name)
-    );
+    const requestedLocale = (options?.speechLocale ?? "en-AU").toLowerCase();
+    const localeVoices = voices.filter((voice) => {
+      const language = voice.lang.toLowerCase().replace(/_/g, "-");
+      return language === requestedLocale || language.startsWith(`${requestedLocale.split("-")[0]}-`);
+    });
+    const preferred = options?.isFacilitator
+      ? undefined
+      : localeVoices.find((voice) =>
+          residentId === "arthur"
+            ? /male|david|daniel|oliver|george/i.test(voice.name)
+            : /female|samantha|karen|victoria|kate|moira/i.test(voice.name)
+        ) ?? localeVoices[0];
     if (preferred) utterance.voice = preferred;
 
     const startedAt = Date.now();
+    const ttsStartedAt = performance.now();
     onState({
       isPlaying: true,
       progress: 0,
@@ -708,7 +1093,26 @@ class VoiceAudioController {
       duration: estDuration,
       usingFallback: true,
       activeTurnId: turnId,
+      ttsEngine: "SpeechSynth",
+      ttsError: options?.ttsError ?? null,
+      ttsTurnId: turnId,
     });
+
+    utterance.onstart = () => {
+      if (playbackId !== this.playbackId) return;
+      onState({
+        isPlaying: true,
+        progress: 0,
+        currentTime: 0,
+        duration: estDuration,
+        usingFallback: true,
+        activeTurnId: turnId,
+        ttsEngine: "SpeechSynth",
+        ttsError: options?.ttsError ?? null,
+        ttsMs: Math.round(performance.now() - ttsStartedAt),
+        ttsTurnId: turnId,
+      });
+    };
 
     this.fallbackTimer = window.setInterval(() => {
       const elapsed = (Date.now() - startedAt) / 1000;
@@ -722,10 +1126,14 @@ class VoiceAudioController {
         duration: estDuration,
         usingFallback: true,
         activeTurnId: turnId,
+        ttsEngine: "SpeechSynth",
+        ttsError: options?.ttsError ?? null,
+        ttsTurnId: turnId,
       });
     }, 80);
 
     const finish = () => {
+      if (playbackId !== this.playbackId) return;
       if (this.fallbackTimer !== null) {
         window.clearInterval(this.fallbackTimer);
         this.fallbackTimer = null;
@@ -738,15 +1146,23 @@ class VoiceAudioController {
         duration: estDuration,
         usingFallback: true,
         activeTurnId: null,
+        ttsEngine: "SpeechSynth",
+        ttsError: options?.ttsError ?? null,
+        ttsTurnId: turnId,
       });
     };
 
     utterance.onend = finish;
     utterance.onerror = finish;
-    window.speechSynthesis.speak(utterance);
+    try {
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      finish();
+    }
   }
 }
 
 export const voiceAudio = new VoiceAudioController();
 
 export const startMicRecording = () => voiceAudio.startMicRecording();
+export const startVoiceCapture = (locale?: string) => voiceAudio.startVoiceCapture(locale);

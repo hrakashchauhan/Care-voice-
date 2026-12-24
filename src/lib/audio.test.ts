@@ -2,10 +2,12 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   computeNormalizedAmplitude,
+  extractFinalSpeechText,
   isAccidentalShortTap,
   MIN_RECORDING_MS,
   pickSupportedRecorderMime,
   smoothAmplitude,
+  supportsSpeechRecognition,
 } from "./audio.ts";
 
 describe("CareVoice audio engine helpers", () => {
@@ -36,6 +38,21 @@ describe("CareVoice audio engine helpers", () => {
       pickSupportedRecorderMime(() => false),
       ""
     );
+  });
+
+  it("detects standard and prefixed SpeechRecognition and ignores interim text", () => {
+    assert.equal(supportsSpeechRecognition({ SpeechRecognition: class {} }), true);
+    assert.equal(supportsSpeechRecognition({ webkitSpeechRecognition: class {} }), true);
+    assert.equal(supportsSpeechRecognition({}), false);
+    assert.equal(supportsSpeechRecognition(null), false);
+
+    const results = [
+      Object.assign([{ transcript: "Good morning Margaret." }], { isFinal: true }),
+      Object.assign([{ transcript: "I will warm a towel." }], { isFinal: false }),
+      Object.assign([{ transcript: "Would that help?" }], { isFinal: true }),
+    ];
+    assert.equal(extractFinalSpeechText(results), "Good morning Margaret. Would that help?");
+    assert.equal(extractFinalSpeechText(results, 1), "Would that help?");
   });
 
   it("computes and smooths normalized AnalyserNode speech amplitude", () => {

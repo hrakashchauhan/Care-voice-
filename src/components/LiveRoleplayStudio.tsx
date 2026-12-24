@@ -17,8 +17,12 @@ import {
 } from "lucide-react";
 import {
   ActiveResidentId,
+  DiagnosticAudioState,
   MoodLevel,
+  ProviderInfo,
   RoleplayEvaluatorState,
+  SpeechLocale,
+  TtsEngine,
   TranscriptTurn,
   TurnPayload,
 } from "../types/carevoice";
@@ -26,17 +30,21 @@ import { RESIDENTS } from "../data/residents";
 import {
   formatClock,
   formatTokenCount,
-  formatUsdCost,
   isNearBottom,
 } from "../utils/simulationLogic";
 import {
   MicRecorderSession,
   PlaybackState,
-  startMicRecording,
+  getPreferredSpeechInput,
+  startVoiceCapture,
   voiceAudio,
 } from "../utils/audio";
+import { createAvatarTransport } from "../lib/avatarTransport";
+import { getFiveMinuteAvatarProjections } from "../utils/costProjections";
 import { CareVoiceLogo } from "./CareVoiceLogo";
 import { ResidentAvatar } from "./ResidentAvatar";
+import { SimulationNotice } from "./SimulationNotice";
+import { SystemArchitectureModal } from "./SystemArchitectureModal";
 
 export interface ActiveResidentAudio {
   id: string;
@@ -53,16 +61,20 @@ interface LiveRoleplayStudioProps {
   openingLine: string;
   openingVoiceStyleCue?: string;
   activeResidentAudio: ActiveResidentAudio | null;
+  providerInfo: ProviderInfo | null;
   transcript: TranscriptTurn[];
   evaluator: RoleplayEvaluatorState;
   isThinking: boolean;
   isGeneratingDebrief: boolean;
   inputMode: "voice" | "text";
+  speechLocale: SpeechLocale;
+  ttsEngine: TtsEngine;
   errorMessage: string | null;
   onDismissError: () => void;
   onDismissRecalledToast?: () => void;
   onChangeInputMode: (mode: "voice" | "text") => void;
   onSendTurn: (payload: TurnPayload) => void;
+  onDiagnosticAudioChange?: (state: Partial<DiagnosticAudioState>) => void;
   onOpenSafetyPause: () => void;
   onEndSession: () => void;
   onBackToBrief: () => void;
@@ -78,16 +90,20 @@ export function LiveRoleplayStudio({
   openingLine,
   openingVoiceStyleCue,
   activeResidentAudio,
+  providerInfo,
   transcript,
   evaluator,
   isThinking,
   isGeneratingDebrief,
   inputMode,
+  speechLocale,
+  ttsEngine,
   errorMessage,
   onDismissError,
   onDismissRecalledToast,
   onChangeInputMode,
   onSendTurn,
+  onDiagnosticAudioChange,
   onOpenSafetyPause,
   onEndSession,
   onBackToBrief,
@@ -96,9 +112,11 @@ export function LiveRoleplayStudio({
   const isArthur = residentId === "arthur";
   const [desktopPanelOpen, setDesktopPanelOpen] = useState(true);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [architectureOpen, setArchitectureOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<"transcript" | "inspector">(
     "transcript"
   );
+  const closeArchitecture = useCallback(() => setArchitectureOpen(false), []);
   const [draft, setDraft] = useState("");
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
@@ -114,6 +132,8 @@ export function LiveRoleplayStudio({
 
   const stageRef = useRef<HTMLElement | null>(null);
   const recorderRef = useRef<MicRecorderSession | null>(null);
+  const captureId = useRef(0);
+  const capturePending = useRef(false);
   const recordingTimerRef = useRef<number | null>(null);
   const shortTapTimerRef = useRef<number | null>(null);
   const pointerDownAtRef = useRef<number>(0);
@@ -132,7 +152,12 @@ export function LiveRoleplayStudio({
 
   const latestResidentTurn = [...transcript]
     .reverse()
-    .find((t) => t.speaker === "resident");
+    .find((t) => t.speaker === "resident" && !t.isFacilitator);
+  const telemetryTurns = transcript
+    .filter((turn) => turn.speaker === "resident" && turn.telemetry)
+    .slice(-5)
+    .reverse();
+  const avatarProjections = getFiveMinuteAvatarProjections();
 
   const portraitSrc =
     resident.portraitsByLevel?.[evaluator.moodLevel] || resident.avatar;
@@ -154,7 +179,9 @@ export function LiveRoleplayStudio({
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") setMobileSheetOpen(false);
+      if (ev.key === "Escape" && !document.getElementById("architecture-title")) {
+        setMobileSheetOpen(false);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
@@ -166,9 +193,15 @@ export function LiveRoleplayStudio({
   // Subscribe to Web Audio AnalyserNode amplitude without triggering 60Hz React re-renders
   useEffect(() => {
     stageRef.current?.style.setProperty("--speech-amp", "0");
-    return voiceAudio.subscribeAmplitude((amp) => {
-      stageRef.current?.style.setProperty("--speech-amp", amp.toFixed(3));
+    const transport = createAvatarTransport();
+    const disconnect = transport.connect(({ amplitude, speaking }) => {
+      stageRef.current?.style.setProperty("--speech-amp", amplitude.toFixed(3));
+      stageRef.current?.toggleAttribute("data-avatar-speaking", speaking);
     });
+    return () => {
+      disconnect();
+      transport.dispose();
+    };
   }, []);
 
   // Auto-fade Memory Spark toast cleanly after 6 seconds
@@ -200,13 +233,30 @@ export function LiveRoleplayStudio({
       activeResidentAudio.audioBase64,
       activeResidentAudio.audioMimeType,
       setPlayback,
-      { turnId: activeResidentAudio.id }
+      {
+        turnId: activeResidentAudio.id,
+        ttsEngine,
+        speechLocale,
+      }
     );
-  }, [activeResidentAudio, residentId]);
+  }, [activeResidentAudio, residentId, speechLocale, ttsEngine]);
+
+  useEffect(() => {
+    onDiagnosticAudioChange?.({
+      tts: playback.isPlaying
+        ? playback.ttsEngine ?? (playback.usingFallback ? "SpeechSynth" : "AudioClip")
+        : "Idle",
+      audioContext: voiceAudio.getAudioContextState(),
+      ttsError: playback.ttsError ?? null,
+      ttsMs: playback.ttsMs,
+      ttsTurnId: playback.ttsTurnId ?? null,
+    });
+  }, [playback.isPlaying, playback.usingFallback, playback.ttsEngine, playback.ttsError, playback.ttsMs, playback.ttsTurnId, onDiagnosticAudioChange]);
 
   // Cleanup audio & mic recorder on unmount
   useEffect(() => {
     return () => {
+      captureId.current++;
       voiceAudio.stop();
       if (recordingTimerRef.current !== null) {
         window.clearInterval(recordingTimerRef.current);
@@ -238,17 +288,29 @@ export function LiveRoleplayStudio({
 
   const startRecording = useCallback(async () => {
     if (isThinking || isGeneratingDebrief || isRecording) return false;
+    if (capturePending.current || recorderRef.current) return false;
+    capturePending.current = true;
+    const id = ++captureId.current;
     onDismissError();
     setShortTapHint(null);
     voiceAudio.stop();
     setPlayback((p) => ({ ...p, isPlaying: false }));
     setMicBlocked(false);
     setRecordingSeconds(0);
+    onDiagnosticAudioChange?.({
+      stt: getPreferredSpeechInput(window),
+      tts: "Idle",
+    });
 
     try {
-      const session = await startMicRecording();
+      const session = await startVoiceCapture(speechLocale);
+      if (id !== captureId.current) {
+        session.cancel();
+        return false;
+      }
       recorderRef.current = session;
       setIsRecording(true);
+      onDiagnosticAudioChange?.({ mic: "Ready" });
       if (recordingTimerRef.current !== null) {
         window.clearInterval(recordingTimerRef.current);
       }
@@ -257,13 +319,24 @@ export function LiveRoleplayStudio({
       }, 1000);
       return true;
     } catch {
+      if (id !== captureId.current) return false;
       setMicBlocked(true);
       setIsRecording(false);
+      onDiagnosticAudioChange?.({ mic: "Blocked" });
       return false;
+    } finally {
+      capturePending.current = false;
     }
-  }, [isThinking, isGeneratingDebrief, isRecording, onDismissError]);
+  }, [
+    isThinking,
+    isGeneratingDebrief,
+    isRecording,
+    onDismissError,
+    onDiagnosticAudioChange,
+  ]);
 
   const stopRecording = useCallback(async () => {
+    const id = ++captureId.current;
     const session = recorderRef.current;
     recorderRef.current = null;
     if (recordingTimerRef.current !== null) {
@@ -274,19 +347,57 @@ export function LiveRoleplayStudio({
     setRecordingSeconds(0);
 
     if (!session) return;
-    const recorded = await session.stop();
-    if (!recorded) return;
+    const recorded = await session.stop().catch(() => null);
+    if (id !== captureId.current) return;
+    if (!recorded) {
+      setMicBlocked(true);
+      return;
+    }
     if (recorded.tooShort) {
       showShortTapHint();
       return;
     }
+    if (recorded.fallbackText?.trim()) {
+      onDiagnosticAudioChange?.({ mic: "Ready", stt: "WebSpeech" });
+      onSendTurn({
+        fallbackText: recorded.fallbackText.trim(),
+        sttMs: recorded.sttMs,
+      });
+      return;
+    }
     if (recorded.audioBase64) {
+      onDiagnosticAudioChange?.({ mic: "Ready", stt: "Audio" });
       onSendTurn({
         audioBase64: recorded.audioBase64,
         mimeType: recorded.mimeType,
       });
+      return;
     }
-  }, [onSendTurn, showShortTapHint]);
+    setMicBlocked(true);
+    onDiagnosticAudioChange?.({ mic: "Blocked" });
+  }, [onSendTurn, showShortTapHint, onDiagnosticAudioChange]);
+
+  const cancelCurrentCapture = useCallback(() => {
+    captureId.current++;
+    recorderRef.current?.cancel();
+    recorderRef.current = null;
+    if (recordingTimerRef.current !== null) {
+      window.clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    setIsRecording(false);
+    setRecordingSeconds(0);
+  }, []);
+
+  const handleEndSessionClick = useCallback(() => {
+    cancelCurrentCapture();
+    voiceAudio.stop();
+    onEndSession();
+  }, [cancelCurrentCapture, onEndSession]);
+
+  useEffect(() => {
+    if (isRecording && recordingSeconds >= 45) void stopRecording();
+  }, [isRecording, recordingSeconds, stopRecording]);
 
   const toggleRecording = useCallback(() => {
     if (isRecording) {
@@ -395,6 +506,7 @@ export function LiveRoleplayStudio({
     if (textInputRef.current) {
       textInputRef.current.style.height = "auto";
     }
+    onDiagnosticAudioChange?.({ stt: "Text" });
     onSendTurn({ fallbackText: trimmed });
   };
 
@@ -404,6 +516,7 @@ export function LiveRoleplayStudio({
   };
 
   const handleReplayAudio = () => {
+    if (capturePending.current || recorderRef.current || isThinking) return;
     const lineToSpeak = latestResidentTurn?.text || openingLine;
     if (!lineToSpeak) return;
     if (playback.isPlaying) {
@@ -422,6 +535,8 @@ export function LiveRoleplayStudio({
           {
             voiceStyleCue:
               latestResidentTurn?.voiceStyleCue || openingVoiceStyleCue,
+            ttsEngine,
+            speechLocale,
           }
         );
       } else {
@@ -430,7 +545,8 @@ export function LiveRoleplayStudio({
           residentId,
           evaluator.moodLevel,
           setPlayback,
-          openingVoiceStyleCue
+          openingVoiceStyleCue,
+          { ttsEngine, speechLocale }
         );
       }
     }
@@ -593,7 +709,7 @@ export function LiveRoleplayStudio({
           role="tab"
           aria-selected={activeTab === "transcript"}
           onClick={() => setActiveTab("transcript")}
-          className={`min-h-[38px] px-3 py-1.5 rounded-[8px] text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+          className={`min-h-[44px] px-3 py-1.5 rounded-[8px] text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
             activeTab === "transcript"
               ? "bg-surface-container text-on-surface shadow-sm"
               : "text-on-surface-variant hover:text-on-surface"
@@ -606,7 +722,7 @@ export function LiveRoleplayStudio({
           role="tab"
           aria-selected={activeTab === "inspector"}
           onClick={() => setActiveTab("inspector")}
-          className={`min-h-[38px] px-3 py-1.5 rounded-[8px] text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+          className={`min-h-[44px] px-3 py-1.5 rounded-[8px] text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
             activeTab === "inspector"
               ? "bg-surface-container text-on-surface shadow-sm"
               : "text-on-surface-variant hover:text-on-surface"
@@ -628,15 +744,15 @@ export function LiveRoleplayStudio({
                 el.scrollHeight
               );
             }}
-            className="flex-1 min-h-0 overflow-y-auto overscroll-contain feed-fade-mask py-2.5 pr-1 flex flex-col gap-3.5"
+            className="flex-1 min-h-0 overflow-y-auto scroll-smooth overscroll-contain feed-fade-mask py-2.5 pr-1 flex flex-col gap-3.5"
           >
             {transcript.length === 0 ? (
               <div className="my-auto px-4 py-6 rounded-[16px] bg-surface-recessed border border-outline-recessed text-center flex flex-col gap-1.5">
                 <span className="text-[13px] font-medium text-on-surface">
-                  Transcript empty — ready when you are
+                  Your conversation starts here
                 </span>
                 <p className="text-[12.5px] leading-[19px] text-on-surface-variant text-pretty">
-                  {resident.name} shared an opening cue on the stage. Press Click to Speak or Type instead to begin.
+                  Try a warm introduction. There’s no rush.
                 </p>
               </div>
             ) : (
@@ -713,12 +829,12 @@ export function LiveRoleplayStudio({
 
           <div className="pt-2 mt-1 border-t border-outline-recessed text-center shrink-0">
             <span className="text-[12px] text-on-surface-variant">
-              Live speech transcript · Auto-saved for debrief
+              This session only · Included in your debrief
             </span>
           </div>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1 pb-2 flex flex-col justify-between gap-2.5">
+        <div className="flex-1 min-h-0 overflow-y-auto scroll-smooth overscroll-contain pr-1 pb-2 flex flex-col justify-between gap-2.5">
           <div className="flex flex-col gap-2.5">
             {/* 1. 4-Level Emotional Journey Stepping Trust Ladder */}
             <div className="flex flex-col gap-2 p-3 rounded-[14px] bg-surface-recessed border border-outline-recessed">
@@ -796,10 +912,9 @@ export function LiveRoleplayStudio({
                       : "text-on-defensive-container"
                   }`}
                 >
-                  {evaluator.lastDelta > 0
-                    ? `+${evaluator.lastDelta}`
-                    : evaluator.lastDelta}{" "}
-                  · {evaluator.lastImpact}
+                  {evaluator.turnCount === 0
+                    ? evaluator.lastImpact
+                    : `${evaluator.lastDelta > 0 ? `+${evaluator.lastDelta}` : evaluator.lastDelta} · ${evaluator.lastImpact}`}
                 </div>
               </div>
             </div>
@@ -902,11 +1017,112 @@ export function LiveRoleplayStudio({
                 {evaluator.safetyNote}
               </span>
             </div>
+
+            <section className="flex flex-col gap-2 p-3 rounded-[14px] bg-surface-recessed border border-outline-recessed" aria-label="LLMOps observability">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium uppercase tracking-[0.05em] text-on-surface-variant">LLMOps · recent turns</span>
+                <span className="text-[11px] text-on-surface-variant">ms</span>
+              </div>
+              {telemetryTurns.length === 0 ? (
+                <p className="text-xs text-on-surface-variant">Provider, latency, and policy evidence appear after a turn.</p>
+              ) : telemetryTurns.map((turn) => {
+                const telemetry = turn.telemetry!;
+                const { sttMs, ragMs, llmMs, ttsMs, totalReplyMs } = telemetry.metrics;
+                const latencyStages = [
+                  { label: "STT", value: sttMs, color: "bg-primary" },
+                  { label: "RAG", value: ragMs, color: "bg-success" },
+                  { label: "LLM", value: llmMs, color: "bg-warning" },
+                  { label: "TTS", value: ttsMs, color: "bg-facilitator-accent" },
+                ];
+                const stageTotalMs = latencyStages.reduce((sum, stage) => sum + stage.value, 0);
+                const waterfallScaleMs = Math.max(totalReplyMs, stageTotalMs, 1);
+                const unmeasuredMs = Math.max(0, totalReplyMs - stageTotalMs);
+                return (
+                  <div key={turn.id} className="rounded-xl border border-outline-recessed bg-surface-container p-2.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="truncate font-medium text-on-surface">{telemetry.provider} · {telemetry.model}</span>
+                      <span className={telemetry.fallbackUsed ? "text-warning" : "text-on-surface-variant"}>
+                        {telemetry.fallbackUsed ? "Failover" : "Primary"}
+                      </span>
+                    </div>
+                    <div
+                      className="mt-2 flex h-2 overflow-hidden rounded-full bg-surface-recessed"
+                      role="img"
+                      aria-label={`Latency waterfall: speech recognition ${sttMs}ms, policy retrieval ${ragMs}ms, model ${llmMs}ms, speech generation ${ttsMs}ms, total ${totalReplyMs}ms`}
+                    >
+                      {latencyStages.map((stage) => (
+                        <span
+                          key={stage.label}
+                          className={`${stage.color} h-full`}
+                          style={{ width: `${(stage.value / waterfallScaleMs) * 100}%` }}
+                          title={`${stage.label} ${stage.value}ms`}
+                        />
+                      ))}
+                      {unmeasuredMs > 0 && (
+                        <span
+                          className="h-full bg-outline-variant"
+                          style={{ width: `${(unmeasuredMs / waterfallScaleMs) * 100}%` }}
+                          title={`${unmeasuredMs}ms remaining request time`}
+                        />
+                      )}
+                    </div>
+                    <div className="mt-1.5 grid grid-cols-3 gap-x-2 gap-y-1 text-[11px] text-on-surface-variant tabular-nums">
+                      <span>STT {sttMs}</span><span>RAG {ragMs}</span><span>LLM {llmMs}</span>
+                      <span>TTS {ttsMs}</span><span className="col-span-2 font-semibold text-on-surface">Total {totalReplyMs}</span>
+                    </div>
+                    {telemetry.policyClauses.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {telemetry.policyClauses.map((clause) => (
+                          <span key={clause.id} className="rounded-full bg-primary-container px-2 py-0.5 text-[10px] font-medium text-primary" title={clause.title}>
+                            Policy {clause.id}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </section>
+
+            <section className="flex flex-col gap-2 p-3 rounded-[14px] bg-surface-recessed border border-outline-recessed" aria-label="Five-minute avatar cost comparison">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium uppercase tracking-[0.05em] text-on-surface-variant">Avatar cost · 5 minutes</span>
+                <span className="text-xs font-semibold tabular-nums text-success">$0.00 prototype</span>
+              </div>
+              <p className="text-[11px] leading-4 text-on-surface-variant">Current portraits and local audio add no avatar-service fee. Hosted dialogue may use free-tier quota.</p>
+              {avatarProjections.map((projection) => (
+                <a
+                  key={projection.provider}
+                  href={projection.sourceUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-start justify-between gap-2 rounded-lg border border-outline-recessed bg-surface-container px-2.5 py-2 hover:border-primary/40"
+                >
+                  <span className="min-w-0">
+                    <span className="block text-[11px] font-medium text-on-surface">{projection.provider}</span>
+                    <span className="block text-[10px] leading-4 text-on-surface-variant">{projection.basis}</span>
+                  </span>
+                  <span className="shrink-0 text-xs font-semibold tabular-nums text-on-surface">
+                    {projection.fiveMinuteUsd === null ? "Quote" : `$${projection.fiveMinuteUsd.toFixed(2)}`}
+                  </span>
+                </a>
+              ))}
+              <p className="text-[10px] leading-4 text-on-surface-variant">Illustrative vendor-plan math, not a quote; excludes LLM/STT and requires verifying current terms. Anam uses overage rate; other figures allocate listed monthly plans across included minutes.</p>
+              <button type="button" onClick={() => setArchitectureOpen(true)} className="min-h-10 rounded-lg border border-outline bg-surface-container px-3 text-xs font-semibold text-primary hover:bg-primary-container">
+                System Architecture
+              </button>
+            </section>
           </div>
 
-          <div className="px-3.5 py-2 rounded-[12px] bg-surface-recessed/75 border border-outline-recessed text-center text-[12px] text-on-surface-variant tabular-nums shrink-0">
-            Turn {evaluator.turnCount} · {formatTokenCount(evaluator.sessionTokens)} ·{" "}
-            {formatUsdCost(evaluator.estimatedCostUsd)}
+          <div className="px-3.5 py-2 rounded-[12px] bg-surface-recessed/75 border border-outline-recessed text-center text-[12px] text-on-surface-variant tabular-nums shrink-0 flex flex-col gap-0.5">
+            <span>
+              {providerInfo
+                ? `${providerInfo.provider} · ${providerInfo.model}`
+                : "Awaiting first response"}
+            </span>
+            <span>
+              Turn {evaluator.turnCount} · {formatTokenCount(evaluator.sessionTokens)}
+            </span>
           </div>
         </div>
       )}
@@ -955,7 +1171,7 @@ export function LiveRoleplayStudio({
   );
 
   return (
-    <div className="h-[100dvh] overflow-hidden flex flex-col carevoice-canvas">
+    <div className="studio-page h-[100dvh] min-h-0 overflow-hidden flex flex-col carevoice-canvas">
       {/* Top Bar */}
       <header className="w-full border-b border-outline bg-surface-container sticky top-0 z-30 shrink-0">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-3">
@@ -980,9 +1196,6 @@ export function LiveRoleplayStudio({
             </span>
             <span className="text-[13px] font-medium text-on-surface-variant truncate hidden lg:inline">
               Session with {resident.name}
-            </span>
-            <span className="hidden xl:inline text-[12px] text-on-surface-variant/80 whitespace-nowrap">
-              · Fictional Training Simulation · No Real Data
             </span>
           </div>
 
@@ -1037,8 +1250,8 @@ export function LiveRoleplayStudio({
 
             <button
               type="button"
-              onClick={onEndSession}
-              disabled={isGeneratingDebrief}
+              onClick={handleEndSessionClick}
+              disabled={isGeneratingDebrief || isThinking}
               className="min-h-[44px] lg:min-h-[38px] inline-flex items-center justify-center px-3 sm:px-4 py-1.5 rounded-full border border-outline-variant bg-surface-container hover:bg-surface-recessed disabled:opacity-50 text-on-surface text-[12px] sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer"
             >
               <span className="sm:hidden">
@@ -1052,6 +1265,7 @@ export function LiveRoleplayStudio({
             </button>
           </div>
         </div>
+        <SimulationNotice />
       </header>
 
       {/* Main Workspace */}
@@ -1063,7 +1277,7 @@ export function LiveRoleplayStudio({
         {/* Left Main Voice Stage */}
         <section
           ref={stageRef}
-          className="relative overflow-y-auto overflow-x-hidden bg-surface-container border border-outline rounded-[22px] sm:rounded-[24px] carevoice-card p-4 sm:p-5 xl:p-6 flex flex-col items-center justify-between gap-2.5 sm:gap-3.5 min-h-0"
+          className="voice-stage relative overflow-y-auto overflow-x-hidden overscroll-contain bg-surface-container border border-outline rounded-[22px] sm:rounded-[24px] carevoice-card p-4 sm:p-5 xl:p-6 flex flex-col items-center justify-between gap-2.5 sm:gap-3.5 min-h-0"
           aria-label={`Voice roleplay studio with ${resident.name}`}
         >
           {isArthur && (
@@ -1075,7 +1289,7 @@ export function LiveRoleplayStudio({
 
           {/* Top Stage Row: Centered Mood Pill & Top-Right 6s Auto-Fading Memory Spark Toast */}
           <div className="relative z-10 w-full flex flex-col sm:grid sm:grid-cols-[1fr_auto_1fr] items-center gap-2 shrink-0 min-h-[34px]">
-            <div className="hidden sm:block" aria-hidden="true" />
+            <span className="stage-label hidden sm:block">LIVE PRACTICE</span>
             <div
               className={`sm:justify-self-center inline-flex items-center gap-2 px-3.5 py-1 rounded-full border transition-colors duration-[450ms] ${moodTheme.pillBg}`}
             >
@@ -1120,8 +1334,8 @@ export function LiveRoleplayStudio({
           </div>
 
           {/* Center Focal Point: Living 450ms Crossfading Portrait + Audio-Reactive Rings + Caption */}
-          <div className="relative z-10 flex flex-col items-center gap-3 sm:gap-4 text-center w-full max-w-2xl my-auto">
-            <div className="w-[152px] h-[152px] sm:w-[180px] sm:h-[180px] xl:w-[216px] xl:h-[216px] relative flex items-center justify-center shrink-0">
+          <div className="resident-stage relative z-10 flex flex-col items-center gap-3 sm:gap-4 text-center w-full max-w-2xl my-auto">
+            <div className="stage-portrait w-[152px] h-[152px] sm:w-[180px] sm:h-[180px] xl:w-[228px] xl:h-[228px] relative flex items-center justify-center shrink-0">
               <div
                 className={`ambient-glow-crossfade absolute inset-0 rounded-full ${moodTheme.ambientGlow}`}
                 aria-hidden="true"
@@ -1132,7 +1346,7 @@ export function LiveRoleplayStudio({
                   {resident.portraitsByLevel ? (
                     <div className="relative w-full h-full rounded-full overflow-hidden halo-ring-l3 bg-primary-container">
                       {([1, 2, 3, 4] as MoodLevel[]).map((lvl) => (
-                        <img
+                        <ResidentAvatar
                           key={lvl}
                           src={resident.portraitsByLevel![lvl]}
                           alt={
@@ -1140,7 +1354,8 @@ export function LiveRoleplayStudio({
                               ? `${resident.name} thoughtfully pausing`
                               : ""
                           }
-                          aria-hidden={lvl !== evaluator.moodLevel}
+                          ariaHidden={lvl !== evaluator.moodLevel}
+                          name={resident.name}
                           className={`portrait-crossfade absolute inset-0 w-full h-full object-cover ${
                             lvl === evaluator.moodLevel
                               ? "opacity-100 z-10"
@@ -1176,10 +1391,10 @@ export function LiveRoleplayStudio({
                   <div className="relative">
                     {resident.portraitsByLevel ? (
                       <div
-                        className={`relative w-[108px] h-[108px] sm:w-[128px] sm:h-[128px] xl:w-[152px] xl:h-[152px] rounded-full overflow-hidden transition-shadow duration-[450ms] ease-[ease] bg-primary-container ${moodTheme.portraitHalo}`}
+                        className={`relative w-[108px] h-[108px] sm:w-[128px] sm:h-[128px] xl:w-[168px] xl:h-[168px] rounded-full overflow-hidden transition-shadow duration-[450ms] ease-[ease] bg-primary-container ${moodTheme.portraitHalo}`}
                       >
                         {([1, 2, 3, 4] as MoodLevel[]).map((lvl) => (
-                          <img
+                          <ResidentAvatar
                             key={lvl}
                             src={resident.portraitsByLevel![lvl]}
                             alt={
@@ -1187,7 +1402,8 @@ export function LiveRoleplayStudio({
                                 ? `Portrait of ${resident.name}, age ${resident.age}`
                                 : ""
                             }
-                            aria-hidden={lvl !== evaluator.moodLevel}
+                            ariaHidden={lvl !== evaluator.moodLevel}
+                            name={resident.name}
                             className={`portrait-crossfade absolute inset-0 w-full h-full object-cover ${
                               lvl === evaluator.moodLevel
                                 ? "opacity-100 z-10"
@@ -1201,7 +1417,7 @@ export function LiveRoleplayStudio({
                         src={portraitSrc}
                         name={resident.name}
                         alt={`Portrait of ${resident.name}, age ${resident.age}`}
-                        className={`w-[108px] h-[108px] sm:w-[128px] sm:h-[128px] xl:w-[152px] xl:h-[152px] rounded-full object-cover transition-all duration-[450ms] ${moodTheme.portraitHalo}`}
+                        className={`w-[108px] h-[108px] sm:w-[128px] sm:h-[128px] xl:w-[168px] xl:h-[168px] rounded-full object-cover transition-all duration-[450ms] ${moodTheme.portraitHalo}`}
                         fallbackTextClass="text-[36px]"
                       />
                     )}
@@ -1274,8 +1490,9 @@ export function LiveRoleplayStudio({
                     <button
                       type="button"
                       onClick={handleReplayAudio}
+                      disabled={isRecording || isThinking}
                       aria-label={playback.isPlaying ? "Pause audio" : "Play audio"}
-                      className="w-8 h-8 rounded-full bg-primary-container text-primary hover:bg-primary hover:text-on-primary transition-colors flex items-center justify-center shrink-0 cursor-pointer"
+                      className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-primary-container text-primary hover:bg-primary hover:text-on-primary transition-colors flex items-center justify-center shrink-0 cursor-pointer"
                     >
                       {playback.isPlaying ? (
                         <Pause className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1305,9 +1522,9 @@ export function LiveRoleplayStudio({
 
                     <span className="text-[12px] font-medium text-on-surface-variant tabular-nums shrink-0">
                       {playback.isPlaying
-                        ? `${formatClock(playback.currentTime)} / ${formatClock(
-                            playback.duration || 6
-                          )}`
+                        ? !playback.usingFallback && playback.duration > 0
+                          ? `${formatClock(playback.currentTime)} / ${formatClock(playback.duration)}`
+                          : "Playing"
                         : "Replay"}
                     </span>
                   </div>
@@ -1332,7 +1549,7 @@ export function LiveRoleplayStudio({
                 <button
                   type="button"
                   onClick={onDismissError}
-                  className="font-medium underline whitespace-nowrap shrink-0 cursor-pointer min-h-[36px]"
+                  className="font-medium underline whitespace-nowrap shrink-0 cursor-pointer min-h-[44px]"
                 >
                   Dismiss
                 </button>
@@ -1341,7 +1558,7 @@ export function LiveRoleplayStudio({
           </div>
 
           {/* Bottom Control Dock: Voice Dock / Text Composer / Mic-Blocked Fallback */}
-          <div className="relative z-10 w-full flex flex-col items-center gap-1.5 shrink-0">
+          <div className="voice-dock sticky bottom-0 z-20 w-full flex flex-col items-center gap-1.5 shrink-0 bg-surface-container/95 backdrop-blur-md pt-2 pb-1">
             {micBlocked && inputMode === "voice" ? (
               <div className="w-full max-w-xl flex flex-col items-center gap-1.5">
                 <div
@@ -1400,6 +1617,7 @@ export function LiveRoleplayStudio({
                     }}
                     disabled={isThinking || isGeneratingDebrief}
                     aria-label={`Reply to ${resident.name}`}
+                    maxLength={2000}
                     placeholder={`Reply to ${resident.name}...`}
                     className="flex-1 min-w-0 max-h-[112px] resize-none bg-transparent border-0 px-2 py-2.5 text-[14px] leading-[20px] text-on-surface placeholder:text-on-surface-variant focus:ring-0 focus:outline-none disabled:opacity-60"
                   />
@@ -1432,7 +1650,7 @@ export function LiveRoleplayStudio({
                   <button
                     type="button"
                     onClick={handleReplayAudio}
-                    disabled={isThinking}
+                    disabled={isThinking || isRecording}
                     className="min-h-[44px] min-w-[44px] inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-full bg-surface-container border border-outline hover:bg-primary-container text-on-surface text-[12px] sm:text-[13px] font-medium whitespace-nowrap disabled:opacity-50 transition-colors cursor-pointer"
                   >
                     {playback.isPlaying ? (
@@ -1487,7 +1705,10 @@ export function LiveRoleplayStudio({
 
                   <button
                     type="button"
-                    onClick={() => onChangeInputMode("text")}
+                    onClick={() => {
+                      cancelCurrentCapture();
+                      onChangeInputMode("text");
+                    }}
                     className="min-h-[44px] min-w-[44px] inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-full bg-surface-container border border-outline hover:bg-primary-container text-on-surface-variant hover:text-on-surface text-[12px] sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer"
                   >
                     <Keyboard className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -1513,7 +1734,7 @@ export function LiveRoleplayStudio({
                       setActiveTab("inspector");
                       setMobileSheetOpen(true);
                     }}
-                    className="lg:hidden mt-0.5 text-[12px] font-medium text-primary underline underline-offset-4 cursor-pointer min-h-[36px] inline-flex items-center"
+                    className="lg:hidden mt-0.5 text-[12px] font-medium text-primary underline underline-offset-4 cursor-pointer min-h-[44px] inline-flex items-center"
                   >
                     {activeStep.short} · {evaluator.moodLabel} ({evaluator.trust}/10) · Inspector
                   </button>
@@ -1554,7 +1775,7 @@ export function LiveRoleplayStudio({
             className="absolute inset-0 bg-[#1F2933]/35 backdrop-blur-[2px]"
           />
 
-          <section className="relative z-10 w-full max-h-[78dvh] bg-surface-container rounded-t-[24px] border-t border-outline shadow-2xl flex flex-col overflow-hidden animate-rise-in">
+          <section className="relative z-10 w-full max-h-[78dvh] bg-surface-container rounded-t-[24px] border-t border-outline shadow-2xl flex flex-col overflow-hidden animate-sheet-slide-up">
             <div className="pt-3 pb-1 px-4 flex items-center justify-between shrink-0">
               <div className="w-11" aria-hidden="true" />
               <div
@@ -1582,6 +1803,10 @@ export function LiveRoleplayStudio({
           </section>
         </div>
       )}
+      <SystemArchitectureModal
+        open={architectureOpen}
+        onClose={closeArchitecture}
+      />
     </div>
   );
 }

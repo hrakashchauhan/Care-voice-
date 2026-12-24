@@ -20,6 +20,7 @@ import {
 } from "../utils/simulationLogic";
 import { CareVoiceLogo } from "./CareVoiceLogo";
 import { ResidentAvatar } from "./ResidentAvatar";
+import { SimulationNotice } from "./SimulationNotice";
 
 interface DebriefReportProps {
   residentId: ActiveResidentId;
@@ -93,7 +94,7 @@ export function DebriefReport({
       : [];
 
   return (
-    <div className="min-h-[100dvh] overflow-y-auto overflow-x-hidden flex flex-col carevoice-canvas">
+    <div className="debrief-page min-h-[100dvh] overflow-y-auto overflow-x-hidden flex flex-col carevoice-canvas">
       {/* Top Header Bar */}
       <header className="w-full border-b border-outline bg-surface-container sticky top-0 z-30 shrink-0">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
@@ -113,7 +114,7 @@ export function DebriefReport({
               aria-label="View Full Transcript"
               onClick={onViewTranscript}
               disabled={isLoading}
-              className="min-h-[40px] sm:min-h-[42px] inline-flex items-center justify-center px-3.5 sm:px-4 py-2 rounded-full border border-outline-variant bg-surface-container hover:bg-surface-recessed disabled:opacity-50 text-on-surface text-[12px] sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer"
+              className="min-h-[44px] inline-flex items-center justify-center px-3.5 sm:px-4 py-2 rounded-full border border-outline-variant bg-surface-container hover:bg-surface-recessed disabled:opacity-50 text-on-surface text-[12px] sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer"
             >
               <span className="sm:hidden">Transcript</span>
               <span className="hidden sm:inline">View Full Transcript</span>
@@ -123,7 +124,7 @@ export function DebriefReport({
               type="button"
               aria-label="Practice Again"
               onClick={onPracticeAgain}
-              className="min-h-[40px] sm:min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-5 py-2 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-[12px] sm:text-[13px] font-medium whitespace-nowrap shadow-sm transition-colors cursor-pointer"
+              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-5 py-2 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-[12px] sm:text-[13px] font-medium whitespace-nowrap shadow-sm transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
               <span className="sm:hidden">Again</span>
@@ -131,16 +132,17 @@ export function DebriefReport({
             </button>
           </div>
         </div>
+        <SimulationNotice />
       </header>
 
       {/* Calm Editorial Skeleton Shimmer Loading State */}
-      {isLoading || !report ? (
+      {isLoading || (!report && Boolean(errorMessage)) ? (
         <main
           className="flex-1 w-full max-w-[980px] mx-auto px-4 sm:px-6 py-6 sm:py-10 flex flex-col gap-5 sm:gap-6"
           aria-busy={isLoading}
         >
           {errorMessage && !isLoading ? (
-            <section className="bg-surface-container border border-outline rounded-[24px] carevoice-card p-6 sm:p-8 flex flex-col items-center text-center gap-4">
+            <section className="empty-reflection bg-surface-container border border-outline rounded-[24px] carevoice-card p-6 sm:p-8 flex flex-col items-center text-center gap-4">
               <h1 className="font-headline text-[24px] font-medium text-on-surface">
                 Unable to prepare debrief feedback
               </h1>
@@ -179,7 +181,7 @@ export function DebriefReport({
                   </div>
                 </div>
                 <p className="text-[14px] text-on-surface-variant">
-                  Reviewing your spoken cadence, permission checks, and {resident.name}&apos;s comfort milestones across {formatReadableDuration(durationSeconds)}.
+                  Reviewing your wording, permission checks, and {resident.name}&apos;s comfort milestones across {formatReadableDuration(durationSeconds)}.
                 </p>
                 <div className="grid grid-cols-1 lg:grid-cols-[1.35fr_0.95fr] gap-5 pt-1">
                   <div className="flex flex-col gap-3">
@@ -209,6 +211,37 @@ export function DebriefReport({
               </section>
             </>
           )}
+        </main>
+      ) : !report ? (
+        <main className="flex-1 w-full max-w-[760px] mx-auto px-4 sm:px-6 py-8 sm:py-12 flex flex-col justify-center">
+          <section className="bg-surface-container border border-outline rounded-[24px] carevoice-card p-6 sm:p-8 flex flex-col items-center text-center gap-4">
+            <div className="reflection-symbol" aria-hidden="true"><MessageSquare size={25} strokeWidth={1.4} /></div>
+            <span className="text-[12px] font-medium uppercase tracking-[0.06em] text-primary">
+              YOUR REFLECTION
+            </span>
+            <h1 className="font-headline text-[24px] sm:text-[30px] leading-[1.2] font-medium text-on-surface">
+              Every conversation is a beginning.
+            </h1>
+            <p className="text-[14px] leading-[22px] text-on-surface-variant max-w-md">
+              You can start again whenever you’re ready. After a care conversation, your feedback will focus on Communication, Consent, and Dignity. Safety pauses are never graded.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={onViewTranscript}
+                className="min-h-[44px] px-5 py-2.5 rounded-full border border-outline bg-surface-recessed text-on-surface text-[14px] font-medium cursor-pointer"
+              >
+                View Full Transcript
+              </button>
+              <button
+                type="button"
+                onClick={onPracticeAgain}
+                className="min-h-[44px] px-6 py-2.5 rounded-full bg-primary hover:bg-primary-hover text-on-primary text-[14px] font-medium cursor-pointer"
+              >
+                Practice Again
+              </button>
+            </div>
+          </section>
         </main>
       ) : (
         /* Centered Grounded Report Layout */
@@ -279,7 +312,7 @@ export function DebriefReport({
                           Session Note
                         </span>
                         <p className="text-[14px] leading-[22px] text-on-surface-variant text-pretty">
-                          Session ended before enough dialogue was captured to highlight a turning quote.
+                          No memorable moment was returned for this session.
                         </p>
                       </div>
                     )}
@@ -394,7 +427,7 @@ export function DebriefReport({
           {/* 2. Three Grounded Rubric Pillars */}
           <section
             className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5 items-stretch"
-            aria-label="Communication rubric feedback"
+            aria-label="Communication, consent and dignity feedback"
           >
             {pillarList.map(({ key, title, data }) => {
               const isStrong = data.rating === "Strong";
@@ -447,7 +480,7 @@ export function DebriefReport({
                       </p>
                     ) : (
                       <p className="text-[13px] italic leading-[20px] text-on-surface-variant text-pretty">
-                        Session ended before enough dialogue was captured
+                        No quote was included in the feedback for this session.
                       </p>
                     )}
                     {data.tip && (
@@ -469,7 +502,7 @@ export function DebriefReport({
               </div>
               <div className="flex flex-col gap-1">
                 <h2 className="text-[15px] font-medium text-on-primary-container">
-                  Key Takeaway for Next Time
+                  Key Takeaway
                 </h2>
                 <p className="text-[14px] leading-[22px] text-on-primary-container text-pretty">
                   {report.key_takeaway}
@@ -477,9 +510,6 @@ export function DebriefReport({
               </div>
             </div>
 
-            <p className="text-[12px] text-on-surface-variant text-center">
-              Fictional Training Simulation · No Real Data · For reflective practice; complements—never replaces—clinical trainer feedback.
-            </p>
           </section>
         </main>
       )}

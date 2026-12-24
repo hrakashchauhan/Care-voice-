@@ -1,6 +1,8 @@
 export type ActiveResidentId = "margaret" | "arthur";
 export type ResidentId = ActiveResidentId | "lakshmi";
 export type StudentRole = "female" | "male" | "unspecified";
+export type SpeechLocale = "en-AU" | "en-IN" | "hi-IN";
+export type TtsEngine = "system" | "kokoro";
 export type MoodLevel = 1 | 2 | 3 | 4;
 export type ScreenId = "brief" | "roleplay" | "safety-pause" | "debrief" | "review";
 
@@ -22,6 +24,7 @@ export interface SafetyPauseContext {
   facilitatorMessage?: string;
   audioBase64?: string | null;
   audioMimeType?: string | null;
+  turnId?: string;
 }
 
 export interface MemoryFact {
@@ -46,8 +49,6 @@ export interface ResidentProfile {
   initialTrust: number;
   initialMoodLevel: MoodLevel;
   initialMoodLabel: string;
-  openingLine: string;
-  seedAnchors: MemoryFact[];
 }
 
 export interface TranscriptTurn {
@@ -65,6 +66,28 @@ export interface TranscriptTurn {
   memoryCheckLabel?: string;
   voiceStyleCue?: string;
   isFacilitator?: boolean;
+  telemetry?: TurnTelemetry;
+}
+
+export interface TurnLatencyMetrics {
+  sttMs: number;
+  ragMs: number;
+  llmMs: number;
+  ttsMs: number;
+  totalReplyMs: number;
+}
+
+export interface PolicyCitation {
+  id: string;
+  title: string;
+}
+
+export interface TurnTelemetry {
+  metrics: TurnLatencyMetrics;
+  provider: string;
+  model: string;
+  fallbackUsed: boolean;
+  policyClauses: PolicyCitation[];
 }
 
 export interface TrustHistoryEntry {
@@ -78,13 +101,51 @@ export interface TurnPayload {
   audioBase64?: string;
   mimeType?: string;
   fallbackText?: string;
+  sttMs?: number;
 }
 
 export interface UsageMetrics {
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
-  estimatedCostUsd: number;
+  estimatedCostUsd: number | null;
+}
+
+export interface ProviderInfo {
+  provider: string;
+  model: string;
+}
+
+export type DiagnosticEndpoint =
+  | "/api/session/start"
+  | "/api/session/finish"
+  | "/api/turn"
+  | "/api/feedback";
+
+export interface DiagnosticTraceEntry {
+  endpoint: DiagnosticEndpoint;
+  status: number | null;
+  latencyMs: number;
+  fallback: "Unknown" | "Pending" | "Used" | "Not used";
+}
+
+export interface DiagnosticNetworkState {
+  httpStatus: number | null;
+  latencyMs: number | null;
+  endpoint: DiagnosticEndpoint | null;
+  fallback: DiagnosticTraceEntry["fallback"];
+  lastError: string | null;
+  trace: DiagnosticTraceEntry[];
+}
+
+export interface DiagnosticAudioState {
+  mic: "Ready" | "Blocked";
+  stt: "WebSpeech" | "Audio" | "Text";
+  tts: "AudioClip" | "Kokoro" | "SpeechSynth" | "Idle";
+  audioContext: "running" | "suspended";
+  ttsError?: string | null;
+  ttsMs?: number;
+  ttsTurnId?: string | null;
 }
 
 export interface RoleplayEvaluatorState {
@@ -104,7 +165,7 @@ export interface RoleplayEvaluatorState {
   sessionTokens: number;
   inputTokens: number;
   outputTokens: number;
-  estimatedCostUsd: number;
+  estimatedCostUsd: number | null;
 }
 
 export type FeedbackPillarRating = "Strong" | "Developing" | "Needs Attention";
