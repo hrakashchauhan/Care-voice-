@@ -1,6 +1,6 @@
 # CareVoice — Speaking with Margaret
 
-**Live HTTPS URL:** Pending Vercel deployment and production verification.
+**Live HTTPS URL:** [https://care-voice-nine.vercel.app](https://care-voice-nine.vercel.app) (production API health verified; session routes are being corrected).
 **Training data:** Fictional Training Simulation • No Real Data
 
 CareVoice is a zero-login aged-care communication practice prototype. Students can speak or type with Margaret, an 82-year-old fictional resident with mild memory loss who is reluctant to shower. The simulation adapts to communication, consent, and dignity, pauses for genuine student distress, and ends with grounded feedback.
@@ -41,7 +41,7 @@ The quota-safe smoke suite sends fictional inputs with `skipTts: true` and space
 
 ## Deployment and limitations
 
-Vercel serves the Vite build and routes API requests through `api/[...route].ts` to the Express app in `server.ts`; production needs `GROQ_API_KEY`, `SESSION_SIGNING_SECRET`, and `PRIMARY_PROVIDER=groq`. `CEREBRAS_API_KEY` is optional. Set all values in Vercel Project Settings, not in source. The live URL remains pending production deployment.
+Vercel serves the Vite build and routes API requests through `api/[...route].ts` plus explicit nested session function entries in `api/session/` to the Express app in `server.ts`; production needs `GROQ_API_KEY`, `SESSION_SIGNING_SECRET`, and `PRIMARY_PROVIDER=groq`. `CEREBRAS_API_KEY` is optional. Set all values in Vercel Project Settings, not in source. The live health endpoint is `https://care-voice-nine.vercel.app/api/health`.
 
 Browser STT accents and prosody vary by device. This is turn-based, not full-duplex barge-in. Free-tier capacity, provider logging/retention, and model access can change; use fictional data only. Educator field testing and clinical review have not been completed. The simulator is not clinical advice or a validated competency assessment.
 

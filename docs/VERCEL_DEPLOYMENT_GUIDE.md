@@ -62,6 +62,10 @@ Do not paste API keys, signing secrets, or passwords into chat, GitHub, or this 
 
 ## 3. Add Production environment variables
 
+Before entering secrets, confirm the linked repository at [CareVoice Git settings](https://vercel.com/akash-kumar-s-projects-9b3c3d51/care-voice/settings/git). It must say `hrakashchauhan/Care-voice-` (with the final hyphen), branch `main`. If it says `hrakashchauhan/carevoice`, stop and import the correct repository first.
+
+Open [CareVoice Environment Variables](https://vercel.com/akash-kumar-s-projects-9b3c3d51/care-voice/settings/environment-variables), click **Add Environment Variable**, enter one row at a time, choose **Production**, and save:
+
 In the Vercel project, open **Settings → Environment Variables**. Add these for **Production**:
 
 | Name | Value |
@@ -79,6 +83,8 @@ node -e "process.stdout.write(require('crypto').randomBytes(48).toString('base64
 
 Keep `SESSION_SIGNING_SECRET` at least 32 bytes. Do not add provider keys with `VITE_` or `NEXT_PUBLIC_` prefixes. Save the variables, then trigger a fresh deployment so the function receives them.
 
+To obtain a Groq key if the local `.env` has none, open [Groq API Keys](https://console.groq.com/keys). Create a key and paste it directly into Vercel. Never paste it in chat or commit it. `GROQ_STT_MODEL` is optional; the app uses its built-in default. `CEREBRAS_API_KEY` is optional failover only.
+
 ## 4. Check Groq Orpheus access
 
 Open [Groq Orpheus text-to-speech documentation](https://console.groq.com/docs/text-to-speech/orpheus) and follow any model access or terms prompt in the Groq Console. If access is not enabled, deployment still works: the app returns a clean no-audio response and uses the matching-gender browser voice.
@@ -87,7 +93,7 @@ Open [Groq Orpheus text-to-speech documentation](https://console.groq.com/docs/t
 
 ### From the Vercel dashboard
 
-Open the project’s **Deployments** page and choose **Redeploy** on the newest deployment after the environment variables are saved. Select the Production deployment if prompted.
+Open [CareVoice Deployments](https://vercel.com/akash-kumar-s-projects-9b3c3d51/care-voice/deployments) and choose **Redeploy** on the newest deployment after the environment variables are saved. Select the Production deployment if prompted.
 
 ### Or from PowerShell
 
