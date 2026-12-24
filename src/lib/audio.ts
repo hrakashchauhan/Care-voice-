@@ -1015,8 +1015,8 @@ class VoiceAudioController {
     }
     const utterance = new SpeechSynthesisUtterance(cleanText);
     utterance.lang = options?.speechLocale ?? "en-AU";
-    utterance.rate = options?.isFacilitator ? 0.94 : residentId === "arthur" ? 0.94 : 0.92;
-    utterance.pitch = options?.isFacilitator ? 1.03 : residentId === "arthur" ? 0.92 : 1.03;
+    utterance.rate = options?.isFacilitator ? 0.94 : residentId === "arthur" ? 0.94 : 0.86;
+    utterance.pitch = options?.isFacilitator ? 1.03 : residentId === "arthur" ? 0.92 : 0.96;
 
     utterance.voice = preferred;
 

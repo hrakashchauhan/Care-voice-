@@ -2,22 +2,33 @@ export type ResidentVoiceId = "margaret" | "arthur";
 export function resolveVoiceProfile(residentId: ResidentVoiceId, facilitator = false) {
   if (facilitator) return { voiceGender: "female" as const, resolvedVoiceId: "autumn" as const, fallbackVoiceId: "autumn" as const };
   return residentId === "margaret"
-    ? { voiceGender: "female" as const, resolvedVoiceId: "hannah" as const, fallbackVoiceId: "diana" as const }
+    ? { voiceGender: "female" as const, resolvedVoiceId: "diana" as const, fallbackVoiceId: "hannah" as const }
     : { voiceGender: "male" as const, resolvedVoiceId: "daniel" as const, fallbackVoiceId: "troy" as const };
 }
 
-export function splitSpeech(text: string, max = 185): string[] {
+export function getMargaretVocalDirections(mood: string): string[] {
+  const emotionalDirection = mood === "defensive" ? "wary"
+    : mood === "hesitant" ? "hesitant"
+      : mood === "reassured" ? "tender"
+        : "warm";
+  return ["mature", emotionalDirection];
+}
+
+export function splitSpeech(text: string, max = 185, directions: string[] = []): string[] {
   const clean = text.replace(/\[[^\]]*\]|\([^)]*\)|<think>[\s\S]*?<\/think>/gi, " ").replace(/\s+/g, " ").trim();
+  const tags = directions.map((direction) => direction.trim().toLowerCase()).filter((direction) => /^[a-z ]{2,24}$/.test(direction));
+  const prefix = tags.map((direction) => `[${direction}]`).join(" ");
+  const spokenLimit = Math.max(40, max - (prefix ? prefix.length + 1 : 0));
   const chunks: string[] = [];
   let remaining = clean;
-  while (remaining.length > max) {
-    const boundary = Math.max(remaining.lastIndexOf(". ", max), remaining.lastIndexOf("? ", max), remaining.lastIndexOf("! ", max), remaining.lastIndexOf(" ", max));
-    const at = boundary > 0 ? boundary + 1 : max;
+  while (remaining.length > spokenLimit) {
+    const boundary = Math.max(remaining.lastIndexOf(". ", spokenLimit), remaining.lastIndexOf("? ", spokenLimit), remaining.lastIndexOf("! ", spokenLimit), remaining.lastIndexOf(" ", spokenLimit));
+    const at = boundary > 0 ? boundary + 1 : spokenLimit;
     chunks.push(remaining.slice(0, at).trim());
     remaining = remaining.slice(at).trim();
   }
   if (remaining) chunks.push(remaining);
-  return chunks;
+  return prefix ? chunks.map((chunk) => `${prefix} ${chunk}`) : chunks;
 }
 
 export function combineWavChunks(chunks: Uint8Array[]): Uint8Array | null {

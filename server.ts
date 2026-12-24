@@ -47,7 +47,7 @@ import {
 } from "./server/sessionStore.ts";
 import { retrievePolicy } from "./server/rag.ts";
 import { resolveVoiceProfile } from "./lib/voice.ts";
-import { combineWavChunks, splitSpeech } from "./lib/voice.ts";
+import { combineWavChunks, getMargaretVocalDirections, splitSpeech } from "./lib/voice.ts";
 import { getModelChain } from "./lib/llm.ts";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -149,7 +149,7 @@ app.post("/api/session/start", async (req, res) => {
     const skipTts = parsed.data.skipTts || req.header("x-eval-mode") === "1";
     const ttsStartedAt = performance.now();
     const audio = skipTts ? { audioBase64: null, audioMimeType: null }
-      : await safeSynthesizeSpeech(session.opening_line, voice.resolvedVoiceId);
+      : await safeSynthesizeSpeech(session.opening_line, voice.resolvedVoiceId, getMargaretVocalDirections("hesitant"));
     res.status(200).json({
       ...clientSession(session),
       sessionToken: encodeSession(session),
@@ -364,7 +364,11 @@ app.post("/api/turn", async (req: Request, res: Response) => {
     const skipTts = parsedReq.data.skipTts || req.header("x-eval-mode") === "1";
     const ttsStartedAt = performance.now();
     const audio = skipTts ? { audioBase64: null, audioMimeType: null }
-      : await safeSynthesizeSpeech(cleanSpokenReply, voice.resolvedVoiceId);
+      : await safeSynthesizeSpeech(
+        cleanSpokenReply,
+        voice.resolvedVoiceId,
+        triggeredSafety || session.resident_id !== "margaret" ? [] : getMargaretVocalDirections(moodMeta.moodKey)
+      );
     const ttsMs = Math.round(performance.now() - ttsStartedAt);
     const responseData = {
       ...finalOutput,
@@ -532,8 +536,8 @@ async function startServer() {
 
 if (!process.env.VERCEL?.trim()) startServer();
 
-async function synthesizeSpeech(config: ReturnType<typeof readProviderConfiguration>, text: string, voice: string) {
-  const chunks = splitSpeech(text, 185);
+async function synthesizeSpeech(config: ReturnType<typeof readProviderConfiguration>, text: string, voice: string, directions: string[] = []) {
+  const chunks = splitSpeech(text, 185, directions);
   if (!chunks.length) return { audioBase64: null, audioMimeType: null };
   const wavs: Uint8Array[] = [];
   for (const chunk of chunks) {
@@ -546,8 +550,8 @@ async function synthesizeSpeech(config: ReturnType<typeof readProviderConfigurat
   return { audioBase64: Buffer.from(combined).toString("base64"), audioMimeType: "audio/wav" };
 }
 
-async function safeSynthesizeSpeech(text: string, voice: string) {
-  try { return await synthesizeSpeech(readProviderConfiguration(), text, voice); }
+async function safeSynthesizeSpeech(text: string, voice: string, directions: string[] = []) {
+  try { return await synthesizeSpeech(readProviderConfiguration(), text, voice, directions); }
   catch { return { audioBase64: null, audioMimeType: null }; }
 }
 
