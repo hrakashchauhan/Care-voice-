@@ -1,6 +1,6 @@
 # CareVoice — Speaking with Margaret
 
-**Live HTTPS URL:** [https://care-voice-nine.vercel.app](https://care-voice-nine.vercel.app) (production API health verified; session routes are being corrected).
+**Live HTTPS URL:** [https://care-voice-nine.vercel.app](https://care-voice-nine.vercel.app) (production health and quota-safe session-start smoke checks pass).
 **Training data:** Fictional Training Simulation • No Real Data
 
 CareVoice is a zero-login aged-care communication practice prototype. Students can speak or type with Margaret, an 82-year-old fictional resident with mild memory loss who is reluctant to shower. The simulation adapts to communication, consent, and dignity, pauses for genuine student distress, and ends with grounded feedback.
