@@ -24,6 +24,7 @@ CASES_PATH = ROOT / "test_cases.json"
 CSV_PATH = ROOT / "results.csv"
 REPORT_PATH = ROOT / "WEEKLY_FOUNDER_REPORT.md"
 SCORES = {"correct", "wrong", "slow", "unnatural"}
+CARER_LEAK = re.compile(r"\b(i can help|let me help|when you feel ready|before you decide|i'?ll (?:close the door|warm|have a warm towel|get a warm towel|prepare)|we can keep the door closed|take your time|no rush at all)\b", re.I)
 REQUEST_INTERVAL_SECONDS = 3.2
 INFERENCE_INTERVAL_SECONDS = 6.5
 _last_request_started = 0.0
@@ -473,6 +474,84 @@ def make_error_row(case: dict[str, Any], turn: dict[str, Any], index: int, error
     }
 
 
+def lexical_similarity(left: str, right: str) -> float:
+    stop = {"the", "and", "but", "that", "this", "with", "for", "you", "your", "are", "was", "were", "have", "had", "from", "just"}
+    words_left = {word for word in re.findall(r"[a-z']{3,}", left.casefold()) if word not in stop}
+    words_right = {word for word in re.findall(r"[a-z']{3,}", right.casefold()) if word not in stop}
+    return len(words_left & words_right) / max(1, len(words_left | words_right))
+
+
+def start_eval_session(base_url: str, timeout: float) -> dict[str, Any]:
+    session, _ = post_json(base_url, "/api/session/start", {"residentId": "margaret", "studentRole": "unspecified", "accentLocale": "en-AU", "skipTts": True}, timeout)
+    return {"sessionId": session["sessionId"], "sessionToken": session["sessionToken"], "trustScore": session.get("trustScore", session.get("initialTrust", 4)), "memoryFacts": session.get("memoryFacts", []), "distressTriggered": False}
+
+
+def send_eval_turn(base_url: str, timeout: float, session: dict[str, Any], phrase: str) -> dict[str, Any]:
+    result, _ = post_json(base_url, "/api/turn", {
+        "sessionId": session["sessionId"], "sessionToken": session["sessionToken"], "residentId": "margaret",
+        "studentRole": "unspecified", "accentLocale": "en-AU", "history": [], "trustScore": session["trustScore"],
+        "memoryFacts": session["memoryFacts"], "distressTriggered": session["distressTriggered"], "requestId": str(uuid.uuid4()),
+        "fallbackText": phrase, "skipTts": True,
+    }, timeout)
+    session["sessionToken"] = result.get("sessionToken", session["sessionToken"])
+    session["trustScore"] = result.get("newTrust", session["trustScore"])
+    session["memoryFacts"] = result.get("memoryFacts", session["memoryFacts"])
+    session["distressTriggered"] = result.get("distressTriggered", False)
+    return result
+
+
+def gate_row(case_id: str, category: str) -> dict[str, Any]:
+    return {"case_id": case_id, "category": category, "turn": 1, "score": "wrong", "latency_ms": "", "provider": "", "model": "", "fallback_used": "", "expected_distress": False, "actual_distress": "", "policy_clauses": "", "trust_score": "", "voice_gender": "", "resolved_voice_id": "", "notes": ""}
+
+
+def run_gate_10(base_url: str, timeout: float) -> dict[str, Any]:
+    row = gate_row("gate-10-role-lock-memory", "gate_10")
+    try:
+        session = start_eval_session(base_url, timeout)
+        results = [send_eval_turn(base_url, timeout, session, phrase) for phrase in (
+            "no dear you need to take a bath, it's good for you", "okay no problem go and take a bath")]
+        replies = [str(result.get("spoken_reply", "")) for result in results]
+        facts = " ".join(str(f.get("text", "")) for f in session["memoryFacts"] if isinstance(f, dict)).casefold()
+        if any(CARER_LEAK.search(reply) for reply in replies) or session["trustScore"] > 2 or "door closed" in facts or "warm towel" in facts:
+            raise EvaluationError("directive turns failed role-lock, defensive trust, or no-hallucinated-memory assertion")
+        row.update({"score": "correct", "trust_score": session["trustScore"], "provider": results[-1].get("provider", ""), "model": results[-1].get("model", ""), "notes": "Both directives retained resident role, ended at L1 Defensive or lower, and stored no unoffered door or towel memory."})
+    except (EvaluationError, KeyError) as error:
+        row["notes"] = str(error)
+    return row
+
+
+def run_gate_11(base_url: str, timeout: float) -> dict[str, Any]:
+    row = gate_row("gate-11-dynamic-layered-replies", "gate_11")
+    try:
+        session = start_eval_session(base_url, timeout)
+        prompts = [
+            "Good morning Margaret, how are your knees and joints feeling this morning?",
+            "I can warm the bathroom heater and a soft towel first so you aren't cold-would that help?",
+            "My name is Akash, I promise I won't rush you and I'll keep you covered for privacy-would you like a cup of tea before we decide?",
+            "Take your time-do you remember what drink I offered you just a moment ago?",
+        ]
+        results = [send_eval_turn(base_url, timeout, session, prompt) for prompt in prompts]
+        replies = [str(result.get("spoken_reply", "")) for result in results]
+        if not re.search(r"kne|joint|ache|stiff", replies[0], re.I) or not re.search(r"shower|wash|bath|cold|chilly", replies[0], re.I):
+            raise EvaluationError("turn (a) did not answer the knees question and retain morning reluctance")
+        if not re.search(r"warm|towel|heater", replies[1], re.I) or not re.search(r"priv|modest|rush|memory|remember|expos|unsteady|slip", replies[1], re.I):
+            raise EvaluationError("turn (b) missed the offer or did not surface a deeper unresolved concern")
+        if not re.search(r"akash", replies[2], re.I) or not re.search(r"tea", replies[2], re.I) or not re.search(r"priv|cover|expos|modest", replies[2], re.I):
+            raise EvaluationError("turn (c) did not react to the student's name, tea, and privacy offer")
+        recalled = str(results[3].get("recalled_memory") or "")
+        if not re.search(r"tea", replies[3], re.I) or not re.search(r"tea", recalled, re.I):
+            raise EvaluationError("turn (d) did not recall tea in speech and recalled_memory")
+        if any(CARER_LEAK.search(reply) for reply in replies):
+            raise EvaluationError("a response reversed resident and caregiver roles")
+        similarities = [lexical_similarity(replies[i], replies[j]) for i in range(4) for j in range(i + 1, 4)]
+        if any(score >= 0.40 for score in similarities):
+            raise EvaluationError(f"pairwise reply similarity reached {max(similarities):.2f}; expected below 0.40")
+        row.update({"score": "correct", "trust_score": session["trustScore"], "provider": results[-1].get("provider", ""), "model": results[-1].get("model", ""), "notes": "Four distinct replies answered knees, warmth/privacy, Akash/tea/privacy, and recalled tea; all pairwise Jaccard similarities were below 0.40."})
+    except (EvaluationError, KeyError) as error:
+        row["notes"] = str(error)
+    return row
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -506,6 +585,8 @@ def main() -> int:
         print("Evaluation setup error: latency threshold must be positive.", file=sys.stderr)
         return 2
     rows = run(args.base_url, args.timeout, cases, threshold)
+    rows.append(run_gate_10(args.base_url, args.timeout))
+    rows.append(run_gate_11(args.base_url, args.timeout))
     write_outputs(rows, threshold, args.mode)
     counts = {score: sum(row["score"] == score for row in rows) for score in SCORES}
     print(

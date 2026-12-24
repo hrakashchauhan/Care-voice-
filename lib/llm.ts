@@ -2,10 +2,10 @@ import { extractUsageMetrics, type UsageMetrics } from "../server/prompts.ts";
 export type ModelSpec = { provider: "groq" | "cerebras"; model: string };
 export const TURN_MODELS: ModelSpec[] = [
   { provider: "groq", model: "openai/gpt-oss-20b" },
-  { provider: "groq", model: "qwen/qwen3.8-27b" },
   { provider: "groq", model: "openai/gpt-oss-120b" },
+  { provider: "groq", model: "qwen/qwen3.8-27b" },
 ];
-export const FEEDBACK_MODELS: ModelSpec[] = [{ provider: "groq", model: "openai/gpt-oss-120b" }, { provider: "groq", model: "qwen/qwen3.8-27b" }];
+export const FEEDBACK_MODELS: ModelSpec[] = [{ provider: "groq", model: "openai/gpt-oss-120b" }];
 export function getModelChain(kind: "turn" | "feedback", cerebrasConfigured: boolean): ModelSpec[] {
   const chain = [...(kind === "turn" ? TURN_MODELS : FEEDBACK_MODELS)];
   if (cerebrasConfigured) chain.push({ provider: "cerebras", model: "gpt-oss-120b" });

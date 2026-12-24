@@ -196,6 +196,13 @@ function getInitialQueryParams(): {
   }
 }
 
+const ACTIVE_KEY = "carevoice_active_session_v1";
+const HISTORY_KEY = "carevoice_local_history_v1";
+type LocalSession = { sessionId: string; sessionToken: string; residentId: ActiveResidentId; studentRole: StudentRole; accentLocale: SpeechLocale; transcript: unknown; trustScore: number; trustHistory: unknown; memoryFacts: MemoryFact[]; elapsedSeconds: number; distressTriggered: boolean; openingLine: string; savedAt: number };
+function readLocalSession(): LocalSession | null {
+  try { const value = JSON.parse(localStorage.getItem(ACTIVE_KEY) || "null") as LocalSession | null; return value && value.sessionToken && Date.now() - value.savedAt < 2 * 60 * 60 * 1000 ? value : null; } catch { return null; }
+}
+
 export default function App() {
   const [queryInit] = useState(getInitialQueryParams);
   const [screen, setScreen] = useState<ScreenId>("brief");
@@ -204,6 +211,8 @@ export default function App() {
   );
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessionToken, setSessionToken] = useState<string | null>(null);
+  const [unfinishedSession, setUnfinishedSession] = useState<LocalSession | null>(() => readLocalSession());
+  const [visitMemory, setVisitMemory] = useState<"fresh" | "continue">("fresh");
   const [studentRole, setStudentRole] = useState<StudentRole>("unspecified");
   const [inputMode, setInputMode] = useState<"voice" | "text">(
     queryInit.modeOverride ?? "voice"
@@ -256,6 +265,11 @@ export default function App() {
   ]);
   const [distressTriggered, setDistressTriggered] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  useEffect(() => {
+    if (!sessionId || !sessionToken || screen !== "roleplay") return;
+    const snapshot: LocalSession = { sessionId, sessionToken, residentId, studentRole, accentLocale: speechLocale, transcript, trustScore: evaluator.trust, trustHistory, memoryFacts: evaluator.memoryFacts, elapsedSeconds, distressTriggered, openingLine, savedAt: Date.now() };
+    try { localStorage.setItem(ACTIVE_KEY, JSON.stringify(snapshot)); setUnfinishedSession(snapshot); } catch { /* Browser storage may be disabled. */ }
+  }, [screen, sessionId, sessionToken, residentId, studentRole, speechLocale, transcript, evaluator, trustHistory, elapsedSeconds, distressTriggered, openingLine]);
   const [isStartingSession, setIsStartingSession] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [isThinking, setIsThinking] = useState(false);
@@ -378,6 +392,8 @@ export default function App() {
   }, [screen]);
 
   const resetSession = (nextResident: ActiveResidentId = residentId) => {
+    try { localStorage.removeItem(ACTIVE_KEY); } catch { /* storage unavailable */ }
+    setUnfinishedSession(null);
     voiceAudio.clearSessionCache();
     const fresh = createInitialState(nextResident);
     setTranscript(fresh.transcript);
@@ -422,7 +438,7 @@ export default function App() {
       const res = await requestWithDiagnostics("/api/session/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ residentId, studentRole, accentLocale: speechLocale, skipTts: false }),
+        body: JSON.stringify({ residentId, studentRole, accentLocale: speechLocale, skipTts: false, priorMemoryFacts: visitMemory === "continue" ? (() => { try { const runs = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]") as Array<{ residentId: ActiveResidentId; memoryFacts: MemoryFact[] }>; return runs.find(run => run.residentId === residentId)?.memoryFacts?.slice(-3) ?? []; } catch { return []; } })() : [] }),
       });
 
       const data = (await res.json()) as {
@@ -547,6 +563,18 @@ export default function App() {
     stopSessionAudio();
     resetSession(residentId);
     setScreen("brief");
+  };
+
+  const handleResumeLocalSession = () => {
+    const saved = readLocalSession();
+    if (!saved) { setUnfinishedSession(null); return; }
+    setResidentId(saved.residentId); setStudentRole(saved.studentRole); setSpeechLocale(saved.accentLocale);
+    setSessionId(saved.sessionId); setSessionToken(saved.sessionToken); setOpeningLine(saved.openingLine);
+    setTranscript(restoreSessionTurns(saved.transcript, saved.residentId));
+    setTrustHistory(restoreTrustHistory(saved.trustHistory, saved.residentId));
+    const mood = getMoodFromTrust(saved.residentId, saved.trustScore);
+    setEvaluator(prev => ({ ...prev, trust: saved.trustScore, moodLevel: mood.level, moodLabel: mood.label, memoryFacts: saved.memoryFacts, turnCount: saved.transcript instanceof Array ? saved.transcript.filter((t: any) => t.speaker === "student").length : 0 }));
+    setElapsedSeconds(saved.elapsedSeconds); setDistressTriggered(saved.distressTriggered); setScreen("roleplay");
   };
 
   const handleEnterSafetyPause = (
@@ -889,6 +917,8 @@ export default function App() {
         }
         setSessionId(null);
         setSessionToken(null);
+        try { localStorage.removeItem(ACTIVE_KEY); } catch { /* storage unavailable */ }
+        setUnfinishedSession(null);
       } catch (error) {
         setDebriefError(error instanceof Error ? error.message : "Could not save the completed practice.");
       }
@@ -941,6 +971,13 @@ export default function App() {
       }
 
       setDebriefReport(data as DebriefReportData);
+      try {
+        localStorage.removeItem(ACTIVE_KEY);
+        const runs = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]") as Array<Record<string, unknown>>;
+        const savedRun = { id: sessionId, completedAt: new Date().toISOString(), residentId, finalTrust: evaluator.trust, moodLabel: evaluator.moodLabel, memoryFacts: evaluator.memoryFacts, summaryHeadline: data.summaryHeadline ?? "Practice conversation", keyTakeaway: data.keyTakeaway ?? "", transcript, feedback: data };
+        localStorage.setItem(HISTORY_KEY, JSON.stringify([savedRun, ...runs].slice(0, 5)));
+      } catch { /* Browser storage may be disabled. */ }
+      setUnfinishedSession(null);
       setSessionId(null);
       setSessionToken(null);
     } catch (err) {
@@ -979,6 +1016,13 @@ export default function App() {
           onOpenHowItWorks={() => setHowItWorksOpen(true)}
           onOpenPortraitStudy={() => setPortraitStudyOpen(true)}
           onStartSession={() => void handleStartSession()}
+          unfinishedSession={unfinishedSession && (Array.isArray(unfinishedSession.transcript) && unfinishedSession.transcript.some((turn: any) => turn.speaker === "student")) ? { residentId: unfinishedSession.residentId, turns: unfinishedSession.transcript.filter((turn: any) => turn.speaker === "student").length, moodLabel: getMoodFromTrust(unfinishedSession.residentId, unfinishedSession.trustScore).label } : null}
+          onResumeSession={handleResumeLocalSession}
+          onStartFresh={() => { try { localStorage.removeItem(ACTIVE_KEY); } catch { /* storage unavailable */ } setUnfinishedSession(null); setVisitMemory("fresh"); }}
+          visitMemory={visitMemory}
+          onVisitMemoryChange={setVisitMemory}
+          localRunCount={(() => { try { return (JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]") as Array<{residentId: ActiveResidentId}>).filter(run => run.residentId === residentId).length; } catch { return 0; } })()}
+          onClearLocalData={() => { if (window.confirm("Clear all local CareVoice practice data in this browser?")) { localStorage.removeItem(ACTIVE_KEY); localStorage.removeItem(HISTORY_KEY); setUnfinishedSession(null); } }}
         />
       )}
 

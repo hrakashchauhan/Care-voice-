@@ -79,6 +79,7 @@ export function createActivePractice(input: {
   accentLocale: "en-AU" | "en-IN" | "hi-IN";
   openingLine: string;
   initialTrust: number;
+  memoryFacts?: MemoryFact[];
 }): ActivePracticeSession {
   const trust = Math.max(0, Math.min(10, Math.round(input.initialTrust)));
   return SessionSchema.parse({
@@ -90,7 +91,7 @@ export function createActivePractice(input: {
     transcript: [],
     trust_score: trust,
     trust_history: [{ turn: 0, trustScore: trust, mood: "Hesitant", impactReason: "Session opening baseline" }],
-    memory_facts: [],
+    memory_facts: input.memoryFacts ?? [],
     turn_count: 0,
     elapsed_seconds: 0,
     distress_triggered: false,

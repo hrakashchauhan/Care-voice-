@@ -114,7 +114,7 @@ function messageForError(error: unknown): string {
 function isFailoverStatus(error: unknown): boolean {
   return (
     error instanceof ProviderRequestError &&
-    (error.status === 429 || error.status >= 500)
+    error.status >= 400 && error.status <= 599
   );
 }
 
@@ -198,8 +198,10 @@ export async function generateWithModelRotation<T>(params: {
   schemaName: string;
   jsonSchema: unknown;
   validate: (value: unknown) => { success: true; data: T } | { success: false };
+  skipModels?: string[];
 }): Promise<ProviderCallResult & { data: T; fallbackUsed: boolean }> {
-  const chain: ModelSpec[] = getModelChain(params.kind, Boolean(params.config.cerebrasApiKey));
+  const chain: ModelSpec[] = getModelChain(params.kind, Boolean(params.config.cerebrasApiKey))
+    .filter((spec) => !params.skipModels?.includes(spec.model));
   let lastError: unknown;
   let strictRetryUsed = false;
   for (const [index, spec] of chain.entries()) {
@@ -221,7 +223,7 @@ export async function generateWithModelRotation<T>(params: {
         break;
       }
       const data = parseValidatedOutput(result.outputText, params.validate);
-      if (data !== null) return { ...result, data, fallbackUsed: index > 0 };
+      if (data !== null) return { ...result, data, fallbackUsed: index > 0 || Boolean(params.skipModels?.length) };
       if (attempt === 0 && !strictRetryUsed) {
         strictRetryUsed = true;
         continue;

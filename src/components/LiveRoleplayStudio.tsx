@@ -115,12 +115,13 @@ export function LiveRoleplayStudio({
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [architectureOpen, setArchitectureOpen] = useState(false);
   const interruptedResidentRef = useRef(false);
-  const [activeTab, setActiveTab] = useState<"transcript" | "inspector">(
+  const [activeTab, setActiveTab] = useState<"transcript" | "memory" | "inspector">(
     "transcript"
   );
   const closeArchitecture = useCallback(() => setArchitectureOpen(false), []);
   const [draft, setDraft] = useState("");
   const [isRecording, setIsRecording] = useState(false);
+  const [autoListen, setAutoListen] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [micBlocked, setMicBlocked] = useState(false);
   const [shortTapHint, setShortTapHint] = useState<string | null>(null);
@@ -151,10 +152,16 @@ export function LiveRoleplayStudio({
   const mobileNearBottomRef = useRef(true);
   const textInputRef = useRef<HTMLTextAreaElement | null>(null);
   const lastSpokenIdRef = useRef<string | null>(null);
+  const autoListenRef = useRef(false);
+  const voiceActivityRef = useRef({ heard: false, lastVoiceAt: 0 });
+  const wasPlayingRef = useRef(false);
+  const autoRearmTimerRef = useRef<number | null>(null);
 
   const latestResidentTurn = [...transcript]
     .reverse()
     .find((t) => t.speaker === "resident" && !t.isFacilitator);
+  const latestRecalledTurn = [...transcript].reverse().find((turn) => turn.isMemoryCheck);
+  const latestRecallTurnNumber = latestRecalledTurn ? transcript.slice(0, transcript.indexOf(latestRecalledTurn) + 1).filter((turn) => turn.speaker === "student").length : 0;
   const telemetryTurns = transcript
     .filter((turn) => turn.speaker === "resident" && turn.telemetry)
     .slice(-5)
@@ -258,6 +265,18 @@ export function LiveRoleplayStudio({
     });
   }, [playback.isPlaying, playback.usingFallback, playback.ttsEngine, playback.ttsError, playback.ttsMs, playback.ttsTurnId, playback.voiceName, playback.voiceGender, onDiagnosticAudioChange]);
 
+  useEffect(() => {
+    autoListenRef.current = autoListen;
+  }, [autoListen]);
+
+  useEffect(() => voiceAudio.subscribeAmplitude((amplitude) => {
+    if (!autoListenRef.current || !recorderRef.current) return;
+    if (amplitude > 0.075) {
+      voiceActivityRef.current.heard = true;
+      voiceActivityRef.current.lastVoiceAt = Date.now();
+    }
+  }), []);
+
   // Cleanup audio & mic recorder on unmount
   useEffect(() => {
     return () => {
@@ -275,6 +294,11 @@ export function LiveRoleplayStudio({
 
   useEffect(() => {
     if (inputMode === "text") {
+      setAutoListen(false);
+      recorderRef.current?.cancel();
+      recorderRef.current = null;
+      setIsRecording(false);
+      setRecordingSeconds(0);
       setMicBlocked(false);
       setShortTapHint(null);
       textInputRef.current?.focus();
@@ -315,6 +339,7 @@ export function LiveRoleplayStudio({
         return false;
       }
       recorderRef.current = session;
+      voiceActivityRef.current = { heard: false, lastVoiceAt: Date.now() };
       setIsRecording(true);
       onDiagnosticAudioChange?.({ mic: "Ready" });
       if (recordingTimerRef.current !== null) {
@@ -368,15 +393,6 @@ export function LiveRoleplayStudio({
     const wordCount = recorded.fallbackText?.trim().split(/\s+/).filter(Boolean).length ?? 0;
     const speechMetrics = { durationMs: Math.round(recorded.durationMs), wordCount, wordsPerMinute: recorded.durationMs > 0 ? Math.round(wordCount * 60000 / recorded.durationMs) : 0, interruptedResident: interruptedResidentRef.current };
     interruptedResidentRef.current = false;
-    if (recorded.fallbackText?.trim()) {
-      onDiagnosticAudioChange?.({ mic: "Ready", stt: "WebSpeech" });
-      onSendTurn({
-        fallbackText: recorded.fallbackText.trim(),
-        sttMs: recorded.sttMs,
-        speechMetrics,
-      });
-      return;
-    }
     if (recorded.audioBase64) {
       onDiagnosticAudioChange?.({ mic: "Ready", stt: "Audio" });
       onSendTurn({
@@ -384,6 +400,11 @@ export function LiveRoleplayStudio({
         mimeType: recorded.mimeType,
         speechMetrics,
       });
+      return;
+    }
+    if (recorded.fallbackText?.trim()) {
+      onDiagnosticAudioChange?.({ mic: "Ready", stt: "WebSpeech" });
+      onSendTurn({ fallbackText: recorded.fallbackText.trim(), sttMs: recorded.sttMs, speechMetrics });
       return;
     }
     setMicBlocked(true);
@@ -402,7 +423,27 @@ export function LiveRoleplayStudio({
     setRecordingSeconds(0);
   }, []);
 
+  useEffect(() => {
+    if (!autoListen || !isRecording) return;
+    const timer = window.setInterval(() => {
+      const activity = voiceActivityRef.current;
+      if (activity.heard && Date.now() - activity.lastVoiceAt >= 1400) void stopRecording();
+    }, 180);
+    return () => window.clearInterval(timer);
+  }, [autoListen, isRecording, stopRecording]);
+
+  useEffect(() => {
+    if (wasPlayingRef.current && !playback.isPlaying && autoListen && !isThinking && !isGeneratingDebrief) {
+      if (autoRearmTimerRef.current !== null) window.clearTimeout(autoRearmTimerRef.current);
+      autoRearmTimerRef.current = window.setTimeout(() => {
+        if (autoListenRef.current && !recorderRef.current && !capturePending.current) void startRecording();
+      }, 450);
+    }
+    wasPlayingRef.current = playback.isPlaying;
+  }, [playback.isPlaying, autoListen, isThinking, isGeneratingDebrief, startRecording]);
+
   const handleEndSessionClick = useCallback(() => {
+    setAutoListen(false);
     cancelCurrentCapture();
     voiceAudio.stop();
     onEndSession();
@@ -565,6 +606,14 @@ export function LiveRoleplayStudio({
     }
   };
 
+  const handleReadStudentTurn = (text: string) => {
+    voiceAudio.stop();
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = speechLocale;
+    window.speechSynthesis.speak(utterance);
+  };
+
   const handleSwitchToVoice = () => {
     setMicBlocked(false);
     onDismissError();
@@ -713,7 +762,7 @@ export function LiveRoleplayStudio({
     <div className="p-4 sm:p-5 flex flex-col gap-3 flex-1 min-h-0 overflow-hidden">
       {/* Segmented Tab Switcher */}
       <div
-        className="grid grid-cols-2 p-1 rounded-[12px] bg-surface-recessed border border-outline-recessed shrink-0"
+        className="grid grid-cols-3 p-1 rounded-[12px] bg-surface-recessed border border-outline-recessed shrink-0"
         role="tablist"
         aria-label="Session side panel views"
       >
@@ -733,6 +782,15 @@ export function LiveRoleplayStudio({
         <button
           type="button"
           role="tab"
+          aria-selected={activeTab === "memory"}
+          onClick={() => setActiveTab("memory")}
+          className={`min-h-[44px] px-2 py-1.5 rounded-[8px] text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${activeTab === "memory" ? "bg-surface-container text-on-surface shadow-sm" : "text-on-surface-variant hover:text-on-surface"}`}
+        >
+          Memory ({evaluator.memoryFacts.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={activeTab === "inspector"}
           onClick={() => setActiveTab("inspector")}
           className={`min-h-[44px] px-3 py-1.5 rounded-[8px] text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
@@ -745,7 +803,13 @@ export function LiveRoleplayStudio({
         </button>
       </div>
 
-      {activeTab === "transcript" ? (
+      {activeTab === "memory" ? (
+        <section className="flex-1 min-h-0 overflow-y-auto rounded-xl bg-surface-recessed border border-outline-recessed p-4" aria-label="What Margaret Remembers This Visit">
+          <h3 className="font-semibold text-on-surface">What {resident.name} Remembers This Visit</h3>
+          {evaluator.memoryFacts.length === 0 ? <p className="mt-3 text-sm text-on-surface-variant">Nothing stored yet - introduce yourself or offer a comfort step to test {resident.name}'s memory.</p> : <div className="mt-3 flex flex-wrap gap-2">{evaluator.memoryFacts.map((fact, index) => <span key={`${fact.text}-${index}`} className={`rounded-full border px-3 py-1.5 text-xs ${latestRecalledTurn?.memoryCheckLabel === fact.text ? "border-success/50 bg-success-container/50 shadow-[0_0_12px_rgba(65,145,130,.18)]" : "border-outline bg-surface-container"}`} title={latestRecalledTurn?.memoryCheckLabel === fact.text ? `? Recalled on Turn ${latestRecallTurnNumber}` : undefined}>{fact.type === "comfort" ? "Comfort Offered" : fact.type === "student" ? "Student Detail" : "Resident Concern"}: {fact.text}{latestRecalledTurn?.memoryCheckLabel === fact.text ? ` · ? Recalled on Turn ${latestRecallTurnNumber}` : ""}</span>)}</div>}
+          <p className="mt-5 text-[11px] text-on-surface-variant">Saved locally in this browser only · Fictional practice</p>
+        </section>
+      ) : activeTab === "transcript" ? (
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
           <div
             ref={feedRef}
@@ -757,7 +821,7 @@ export function LiveRoleplayStudio({
                 el.scrollHeight
               );
             }}
-            className="flex-1 min-h-0 overflow-y-auto scroll-smooth overscroll-contain feed-fade-mask py-2.5 pr-1 flex flex-col gap-3.5"
+            className="flex-1 min-h-0 overflow-y-auto scroll-smooth overscroll-contain feed-fade-mask py-2.5 px-3 flex flex-col gap-3.5"
           >
             {transcript.length === 0 ? (
               <div className="my-auto px-4 py-6 rounded-[16px] bg-surface-recessed border border-outline-recessed text-center flex flex-col gap-1.5">
@@ -786,6 +850,7 @@ export function LiveRoleplayStudio({
                         <span className="text-[11px] text-on-surface-variant tabular-nums">
                           You · {turn.timestamp}
                         </span>
+                        <button type="button" onClick={() => handleReadStudentTurn(turn.text)} className="text-[11px] text-primary underline underline-offset-2" aria-label="Read back your turn">Read back</button>
                       </div>
                       <div
                         className="w-7 h-7 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0 mb-5 text-[11px] font-medium"
@@ -1225,7 +1290,7 @@ export function LiveRoleplayStudio({
             {/* Mist-Blue Safety Pause Trigger (View 3) */}
             <button
               type="button"
-              onClick={onOpenSafetyPause}
+              onClick={() => { setAutoListen(false); cancelCurrentCapture(); onOpenSafetyPause(); }}
               aria-label="Open Safety Pause"
               className="min-h-[44px] lg:min-h-[38px] inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-full bg-facilitator hover:bg-[#E4EEF5] border border-facilitator-border text-on-facilitator text-[12px] sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer"
             >
@@ -1291,7 +1356,7 @@ export function LiveRoleplayStudio({
         {/* Left Main Voice Stage */}
         <section
           ref={stageRef}
-          className="voice-stage relative overflow-y-auto overflow-x-hidden overscroll-contain bg-surface-container border border-outline rounded-[22px] sm:rounded-[24px] carevoice-card p-4 sm:p-5 xl:p-6 flex flex-col items-center justify-between gap-2.5 sm:gap-3.5 min-h-0"
+          className="voice-stage relative overflow-y-auto overflow-x-hidden overscroll-contain bg-surface-container border border-outline rounded-[22px] sm:rounded-[24px] carevoice-card p-3 sm:p-4 xl:p-5 flex flex-col items-center justify-between gap-2 sm:gap-2.5 min-h-0"
           aria-label={`Voice roleplay studio with ${resident.name}`}
         >
           {isArthur && (
@@ -1574,8 +1639,8 @@ export function LiveRoleplayStudio({
           {/* Bottom Control Dock: Voice Dock / Text Composer / Mic-Blocked Fallback */}
           <div className="voice-dock sticky bottom-0 z-20 w-full flex flex-col items-center gap-1.5 shrink-0 bg-surface-container/95 backdrop-blur-md pt-2 pb-1">
             {playback.ttsError && (
-              <div className="w-full max-w-xl rounded-[14px] border border-warning/25 bg-warning-container px-3 py-2 text-xs text-on-surface-variant" role="status">
-                <span>{playback.ttsError}</span>
+              <div className={`w-full max-w-xl rounded-[14px] px-3 py-2 text-xs ${playback.ttsError.includes("quota") || playback.ttsError.includes("browser voice is active") ? "border border-outline-recessed bg-surface-recessed text-on-surface-variant" : "border border-warning/25 bg-warning-container text-on-surface-variant"}`} role="status">
+                <span>{playback.ttsError.includes("quota") || playback.ttsError.includes("browser voice is active") ? "Browser voice fallback active" : playback.ttsError}</span>
                 {playback.ttsError.includes("Accept Groq Orpheus terms") && (
                   <a className="ml-1 font-semibold underline" href="https://console.groq.com/playground?model=canopylabs%2Forpheus-v1-english" target="_blank" rel="noreferrer">Open Groq voice setup</a>
                 )}
@@ -1669,6 +1734,16 @@ export function LiveRoleplayStudio({
                 )}
 
                 <div className="dock-pill inline-flex items-center gap-2.5 sm:gap-5 px-3 sm:px-5 py-2 sm:py-2.5 rounded-full border border-outline-recessed">
+                  <button
+                    type="button"
+                    aria-pressed={autoListen}
+                    onClick={() => {
+                      if (autoListen) { setAutoListen(false); cancelCurrentCapture(); }
+                      else { setAutoListen(true); void startRecording(); }
+                    }}
+                    disabled={isThinking || isGeneratingDebrief}
+                    className={`min-h-[40px] rounded-full border px-3 text-[12px] font-medium transition-colors ${autoListen ? "border-primary bg-primary-container text-on-primary-container" : "border-outline bg-surface-container text-on-surface-variant"}`}
+                  >Auto-Listen {autoListen ? "On" : "Off"}</button>
                   <button
                     type="button"
                     onClick={handleReplayAudio}

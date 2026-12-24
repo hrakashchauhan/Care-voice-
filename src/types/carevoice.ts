@@ -29,7 +29,7 @@ export interface SafetyPauseContext {
 
 export interface MemoryFact {
   text: string;
-  type: "comfort" | "concern";
+  type: "comfort" | "student" | "concern";
 }
 
 export interface ResidentProfile {

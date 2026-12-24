@@ -7,6 +7,7 @@ import {
   buildFacilitatorSafetyOverride,
   buildFeedbackPrompt,
   openingLines,
+  returningVisitOpening,
   buildTurnSystemInstruction,
   buildTurnUserPrompt,
   clampTrust,
@@ -18,6 +19,7 @@ import {
   FeedbackRequestSchema,
   getMoodDisplay,
   MAX_MEMORY_FACTS,
+  MemoryFact,
   mergeMemoryFacts,
   normalizeAudioMimeType,
   sanitizeSpokenDialogue,
@@ -32,6 +34,7 @@ import {
   generateWithModelRotation,
   providerDisplayName,
   ProviderConfigurationError,
+  ProviderRequestError,
   readProviderConfiguration,
   transcribeWithGroq,
   synthesizeWithGroq,
@@ -46,9 +49,9 @@ import {
   SessionConflictError,
 } from "./server/sessionStore.ts";
 import { retrievePolicy } from "./server/rag.ts";
+import { getModelChain } from "./lib/llm.ts";
 import { resolveVoiceProfile } from "./lib/voice.ts";
 import { combineWavChunks, getMargaretVocalDirections, splitSpeech } from "./lib/voice.ts";
-import { getModelChain } from "./lib/llm.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -95,13 +98,73 @@ function finalOutputMemoryLabel(
   spokenReply: string
 ): string | null {
   const existing = modelLabel?.trim();
-  if (existing && existing.length <= 80) return existing;
   const reply = spokenReply.toLowerCase();
+  const labelWords = (value: string) => new Set(value.toLowerCase().match(/[a-z]{3,}/g) ?? []);
+  if (existing && existing.length <= 80) {
+    const requested = [...labelWords(existing)].filter((word) => !new Set(["memory", "offered", "student", "resident", "comfort", "fact", "remembered"]).has(word));
+    const matched = memoryFacts.find((fact) => requested.length > 0 && requested.every((word) => labelWords(fact.text).has(word) && reply.includes(word)));
+    if (matched) return matched.text.trim().slice(0, 80);
+    return null;
+  }
   const fact = [...memoryFacts].reverse().find(({ text }) => {
-    const terms = text.toLowerCase().match(/[a-z]{4,}/g) ?? [];
-    return terms.some((term) => reply.includes(term));
+    const terms = text.toLowerCase().match(/[a-z]{3,}/g) ?? [];
+    return terms.some((term) => !new Set(["offered", "student", "resident", "promised"]).has(term) && reply.includes(term));
   });
   return fact ? fact.text.trim().slice(0, 80) : null;
+}
+function isCarerRoleLeak(text: string): boolean {
+  return /\b(i can help|let me help|when you feel ready|before you decide|i'?ll (?:close the door|warm|have a warm towel|get a warm towel|prepare|have it ready)|we can keep the door closed|take your time|no rush at all)\b/i.test(text);
+}
+function isDirectiveTurn(text: string): boolean {
+  return /\b(?:you need to take a bath|go and take a bath|take a bath|we are behind schedule|hurry up|you have to shower|just do it)\b/i.test(text);
+}
+function missesQuestionCue(reply: string, studentText: string): boolean {
+  const requires = (source: RegExp, response: RegExp) => source.test(studentText) && !response.test(reply);
+  const introducedName = studentText.match(/\bmy name is\s+([a-z]+)/i)?.[1];
+  return requires(/\b(?:knee|knees|joint|joints)\b/i, /\b(?:knee|joint|ache|stiff)\w*\b/i) ||
+    requires(/\b(?:warm|soft)\s+towel\b|\bheater\b/i, /\b(?:warm|towel|heater)\w*\b/i) ||
+    requires(/\b(?:tea|water|juice|coffee)\b/i, /\b(?:tea|water|juice|coffee)\b/i) ||
+    Boolean(introducedName && !reply.toLowerCase().includes(introducedName.toLowerCase())) ||
+    requires(/\b(?:privacy|covered)\b/i, /\b(?:privacy|cover|modest|exposed|door)\w*\b/i);
+}
+function requiredQuestionCues(studentText: string): string[] {
+  const cues: string[] = [];
+  if (/\b(?:knee|knees|joint|joints)\b/i.test(studentText)) cues.push("knees or joints");
+  if (/\b(?:warm|soft)\s+towel\b|\bheater\b/i.test(studentText)) cues.push("the offered towel or heater");
+  if (/\b(?:tea|water|juice|coffee)\b/i.test(studentText)) cues.push(studentText.match(/\b(?:tea|water|juice|coffee)\b/i)?.[0] ?? "the offered drink");
+  const name = studentText.match(/\bmy name is\s+([a-z]+)/i)?.[1];
+  if (name) cues.push(name);
+  if (/\b(?:privacy|covered)\b/i.test(studentText)) cues.push("privacy or being covered");
+  return cues;
+}
+function memoryFactSupportedByStudent(text: string, studentText: string): boolean {
+  const source = new Set(studentText.toLowerCase().match(/[a-z0-9']+/g) ?? []);
+  const ignored = new Set(["student", "resident", "offered", "offer", "promised", "promise", "said", "mentioned", "comfort", "detail", "about", "that", "this", "with", "from", "first", "would", "like", "will", "keep", "you", "your", "the", "and", "for"]);
+  const terms = (text.toLowerCase().match(/[a-z0-9']+/g) ?? []).filter((word) => word.length > 2 && !ignored.has(word));
+  return terms.length > 0 && terms.every((word) => source.has(word));
+}
+function extractStudentMemoryFacts(studentText: string): MemoryFact[] {
+  const facts: MemoryFact[] = [];
+  const add = (text: string, type: MemoryFact["type"] = "comfort") => {
+    if (memoryFactSupportedByStudent(text, studentText) && !facts.some((fact) => fact.text === text)) facts.push({ text, type });
+  };
+  if (/\b(?:warm|soft)\s+towel\b/i.test(studentText)) add("Warm towel offered");
+  const drink = studentText.match(/\b(?:cup of\s+)?(tea|water|juice|coffee)\b/i)?.[1]?.toLowerCase();
+  if (drink) add(`${drink[0].toUpperCase()}${drink.slice(1)} offered`);
+  if (/\b(?:covered|cover you)\b.{0,35}\bprivacy\b|\bprivacy\b.{0,35}\b(?:covered|cover you)\b/i.test(studentText)) add("Privacy offered", "student");
+  if (/\bpromise\b.{0,40}\b(?:not rush|won't rush|will not rush)\b/i.test(studentText)) add("No rush promised");
+  return facts.slice(0, 3);
+}
+function isRepetitiveReply(reply: string, history: Array<{ speaker: "student" | "resident"; text: string }>): boolean {
+  const tokens = (text: string) => new Set((text.toLowerCase().match(/[a-z']{3,}/g) ?? []).filter((word) => !new Set(["the", "and", "but", "that", "this", "with", "for", "you", "your", "I'm", "its", "just", "now"]).has(word)));
+  const current = tokens(reply);
+  if (!current.size) return true;
+  const prior = history.filter((turn) => turn.speaker === "resident").slice(-2);
+  return prior.some((turn) => {
+    const words = tokens(turn.text);
+    const overlap = [...current].filter((word) => words.has(word)).length;
+    return overlap / Math.max(1, new Set([...current, ...words]).size) >= 0.5;
+  });
 }
 
 const requests = new Map<string, number>();
@@ -157,8 +220,9 @@ app.post("/api/session/start", async (req, res) => {
       residentId: parsed.data.residentId,
       studentRole: parsed.data.studentRole,
       accentLocale: parsed.data.accentLocale,
-      openingLine: openingLines[parsed.data.residentId],
+      openingLine: returningVisitOpening(parsed.data.residentId, parsed.data.priorMemoryFacts),
       initialTrust: 4,
+      memoryFacts: parsed.data.priorMemoryFacts,
     });
     const voice = resolveVoiceProfile(session.resident_id);
     const skipTts = parsed.data.skipTts || req.header("x-eval-mode") === "1";
@@ -272,12 +336,13 @@ app.post("/api/turn", async (req: Request, res: Response) => {
       trustScore: currentTrust,
       memoryFacts: session.memory_facts,
       history,
-      policyEvidence,
+      // Policy clauses are returned for the Inspector and feedback grounding only.
+      policyEvidence: [],
       fallbackText: transcriptForTurn,
       hasAudio: false,
     }) + `\nSpeech metrics: ${JSON.stringify(effectiveSpeechMetrics)}. If the student spoke above 175 words per minute or interrupted the resident, reflect the rushed cadence in tone and trust.`;
     const llmStartedAt = performance.now();
-    const generated = ruleDistressDetected
+    let generated = ruleDistressDetected
       ? {
           data: buildFacilitatorSafetyOverride(session.resident_id, transcriptForTurn.trim(), "Learner expressed personal distress"),
           provider: "groq" as const,
@@ -294,6 +359,27 @@ app.post("/api/turn", async (req: Request, res: Response) => {
           jsonSchema: TURN_RESPONSE_JSON_SCHEMA,
           validate: (value) => TurnModelOutputSchema.safeParse(value),
         });
+    if (!ruleDistressDetected) {
+      const skippedModels = new Set<string>();
+      const availableModels = getModelChain("turn", Boolean(config!.cerebrasApiKey)).length;
+      const qualityIssue = (reply: string) => isCarerRoleLeak(reply) ? "a care-worker role reversal"
+        : isRepetitiveReply(reply, history) ? "too similar to a recent resident reply"
+          : reply.length > 185 ? "too long" : missesQuestionCue(reply, transcriptForTurn) ? "not directly responsive to a concrete item or question" : null;
+      let issue = qualityIssue(generated.data.spoken_reply);
+      while (issue && skippedModels.size < availableModels) {
+        console.warn("Resident reply quality retry", { model: generated.model, issue, requiredCues: requiredQuestionCues(transcriptForTurn) });
+        skippedModels.add(generated.model);
+        generated = await generateWithModelRotation({
+          kind: "turn", config: config!, systemInstruction,
+          initialPrompt: `${userPrompt}\nLATEST STUDENT WORDS (answer these directly): ${JSON.stringify(transcriptForTurn)}\nREQUIRED RESPONSE CUES: ${requiredQuestionCues(transcriptForTurn).join(", ") || "answer the exact latest question"}. Include these cues explicitly in your spoken reply.\nQUALITY REWRITE REQUIRED: Your prior reply was ${issue}. Answer the student's exact question first, then express one unresolved resident concern in fresh first-person words. You are the resident, never the carer. Keep spoken_reply to 185 characters maximum.`,
+          schemaName: "carevoice_turn", jsonSchema: TURN_RESPONSE_JSON_SCHEMA,
+          validate: (value) => TurnModelOutputSchema.safeParse(value),
+          skipModels: [...skippedModels],
+        });
+        issue = qualityIssue(generated.data.spoken_reply);
+      }
+      if (issue) throw new Error("Live models could not produce a fresh resident reply for this turn.");
+    }
     const llmMs = ruleDistressDetected ? 0 : Math.round(performance.now() - llmStartedAt);
     const provider = ruleDistressDetected ? "Safety Guard" : providerDisplayName(generated.provider);
     const model = generated.model;
@@ -302,16 +388,15 @@ app.post("/api/turn", async (req: Request, res: Response) => {
     const modelDistressDetected = !ruleDistressDetected &&
       generated.data.student_distress_detected && hasStudentDistressAttribution(transcriptForTurn);
     const triggeredSafety = ruleDistressDetected || modelDistressDetected;
-    const rushedTurn = rushedCadence || generated.data.tone_assessment === "rushed_directive";
+    const studentText = transcriptForTurn.toLowerCase();
+    const patientConsent = /\b(?:no rush|would you like|may i|is that okay|is that alright|what would help|would it help|your choice|you can choose|my name is|i promise|would that help)\b/.test(studentText) && /\b(?:warm|towel|comfortable|comfort|slow|choice|wait|permission|help|privacy|covered|tea|gentle)\b/.test(studentText);
+    const rushedTurn = rushedCadence || isDirectiveTurn(transcriptForTurn) || generated.data.tone_assessment === "rushed_directive";
     const validatedOutput: TurnModelOutput = {
       ...generated.data,
       student_transcript: transcriptForTurn.trim(),
       student_distress_detected: triggeredSafety,
-      tone_assessment: rushedTurn && !triggeredSafety ? "rushed_directive" : generated.data.tone_assessment,
-      trust_delta: enforceToneTrustDelta(
-        rushedTurn && !triggeredSafety ? "rushed_directive" : generated.data.tone_assessment,
-        generated.data.trust_delta
-      ),
+      tone_assessment: !triggeredSafety && rushedTurn ? "rushed_directive" : patientConsent ? "patient_respectful" : generated.data.tone_assessment,
+      trust_delta: triggeredSafety ? 0 : rushedTurn ? -3 : patientConsent ? Math.min(2, Math.max(0, 9 - currentTrust)) : enforceToneTrustDelta(generated.data.tone_assessment, generated.data.trust_delta),
     };
     let rawFinalOutput = triggeredSafety
       ? buildFacilitatorSafetyOverride(
@@ -326,15 +411,16 @@ app.post("/api/turn", async (req: Request, res: Response) => {
       student_transcript: transcriptForTurn.trim(),
       trust_delta: triggeredSafety
         ? 0
+      : rawFinalOutput.tone_assessment === "patient_respectful"
+        ? Math.min(2, Math.max(0, 9 - currentTrust))
         : enforceToneTrustDelta(rawFinalOutput.tone_assessment, rawFinalOutput.trust_delta),
     };
 
+    if (!triggeredSafety && isCarerRoleLeak(rawFinalOutput.spoken_reply)) {
+      throw new Error("Live model reply failed resident role validation.");
+    }
     const cleanSpokenReply = sanitizeSpokenDialogue(
-      rushedTurn && !triggeredSafety
-        ? session.resident_id === "margaret"
-          ? "Please don't rush me—I'm not getting up when you talk to me like that."
-          : "Don't rush me. I won't get up while you're ordering me around."
-        : rawFinalOutput.spoken_reply
+      rawFinalOutput.spoken_reply
     );
     if (!cleanSpokenReply) throw new Error("Empty dialogue");
     const finalOutput: TurnModelOutput = {
@@ -355,7 +441,10 @@ app.post("/api/turn", async (req: Request, res: Response) => {
     const normalizedMood = triggeredSafety ? "paused_facilitator" : moodMeta.moodKey;
     const updatedMemoryFacts = mergeMemoryFacts(
       session.memory_facts,
-      finalOutput.memoryFacts,
+      [
+        ...finalOutput.memoryFacts.filter((fact) => fact.text.length <= 60 && memoryFactSupportedByStudent(fact.text, transcriptForTurn)),
+        ...extractStudentMemoryFacts(transcriptForTurn),
+      ],
       MAX_MEMORY_FACTS
     );
 
@@ -446,6 +535,7 @@ app.post("/api/turn", async (req: Request, res: Response) => {
     });
     res.json({ ...responseData, sessionToken: encodeSession(advanced) });
   } catch (err) {
+    if (err instanceof ProviderRequestError) console.error("CareVoice model request rejected", { provider: err.provider, status: err.status });
     const info = getApiErrorInfo(err);
     res.status(info.status).json({ error: info.message });
   }

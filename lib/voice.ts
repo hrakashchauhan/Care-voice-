@@ -33,6 +33,12 @@ export function splitSpeech(text: string, max = 185, directions: string[] = []):
 
 export function combineWavChunks(chunks: Uint8Array[]): Uint8Array | null {
   if (chunks.length === 0) return null;
+  // Groq's Orpheus WAV has already passed RIFF/WAVE validation in the provider
+  // adapter. Preserve its original header when there is nothing to concatenate.
+  if (chunks.length === 1) {
+    const wav = chunks[0];
+    return wav.length >= 44 && String.fromCharCode(...wav.slice(0, 4)) === "RIFF" && String.fromCharCode(...wav.slice(8, 12)) === "WAVE" && wav.length <= 2_500_000 ? wav : null;
+  }
   const readChunk = (wav: Uint8Array) => {
     if (wav.length < 44 || String.fromCharCode(...wav.slice(0, 4)) !== "RIFF" || String.fromCharCode(...wav.slice(8, 12)) !== "WAVE") return null;
     const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);

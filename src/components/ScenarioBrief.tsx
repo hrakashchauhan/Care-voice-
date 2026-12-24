@@ -34,6 +34,13 @@ interface ScenarioBriefProps {
   onOpenHowItWorks: () => void;
   onOpenPortraitStudy: () => void;
   onStartSession: () => void;
+  unfinishedSession?: { residentId: ActiveResidentId; turns: number; moodLabel: string } | null;
+  onResumeSession?: () => void;
+  onStartFresh?: () => void;
+  visitMemory?: "fresh" | "continue";
+  onVisitMemoryChange?: (value: "fresh" | "continue") => void;
+  localRunCount?: number;
+  onClearLocalData?: () => void;
 }
 
 type MicCapabilityState =
@@ -66,8 +73,16 @@ export function ScenarioBrief({
   onOpenHowItWorks,
   onOpenPortraitStudy,
   onStartSession,
+  unfinishedSession = null,
+  onResumeSession,
+  onStartFresh,
+  visitMemory = "fresh",
+  onVisitMemoryChange,
+  localRunCount = 0,
+  onClearLocalData,
 }: ScenarioBriefProps) {
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [pastRuns, setPastRuns] = useState<Array<{ id: string; completedAt: string; summaryHeadline: string; keyTakeaway: string; transcript: Array<{ speaker: string; text: string }> }>>([]);
   const [micState, setMicState] = useState<MicCapabilityState>("checking");
   const resident = RESIDENTS[residentId];
 
@@ -125,6 +140,7 @@ export function ScenarioBrief({
   useEffect(() => {
     void inspectMicrophone(false);
   }, [inspectMicrophone]);
+  useEffect(() => { if (localRunCount === 0) setPastRuns([]); }, [localRunCount]);
 
   const micIndicator = (() => {
     if (useTextFallback) {
@@ -243,6 +259,10 @@ export function ScenarioBrief({
               <span>{startError}</span>
               {onDismissStartError && <button className="text-button" onClick={onDismissStartError}>Dismiss</button>}
             </div>}
+            {unfinishedSession && <div className="rounded-xl border border-outline bg-surface-recessed p-3 text-sm">
+              <p className="font-medium">Unfinished conversation with {RESIDENTS[unfinishedSession.residentId].name} ({unfinishedSession.turns} turns · {unfinishedSession.moodLabel})</p>
+              <div className="mt-2 flex gap-3"><button className="text-button" type="button" onClick={onResumeSession}>Resume Session</button><button className="text-button" type="button" onClick={onStartFresh}>Start Fresh</button></div>
+            </div>}
             <div className="brief-actions">
               <button className="primary-action" disabled={isStartingSession} onClick={begin}>
                 <Mic size={18} aria-hidden="true" />{startLabel}<ArrowUpRight size={19} aria-hidden="true" />
@@ -259,6 +279,21 @@ export function ScenarioBrief({
           {/* Collapsed Options Drawer: Student Role (Unspecified | Female | Male) */}
           {optionsOpen && (
             <div className="pt-4 border-t border-outline flex flex-col gap-3.5 animate-rise-in">
+              <label className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 rounded-[14px] bg-surface-recessed border border-outline text-[13px] font-medium text-on-surface-variant">
+                <span>Visit Memory</span>
+                <select value={visitMemory} onChange={event => onVisitMemoryChange?.(event.target.value as "fresh" | "continue")} className="min-h-10 rounded-lg border border-outline bg-surface-container px-3 text-on-surface">
+                  <option value="fresh">Fresh Visit (Default)</option>
+                  <option value="continue" disabled={localRunCount === 0}>Continue Next Visit</option>
+                </select>
+              </label>
+              <div className="flex flex-col gap-2 rounded-[14px] bg-surface-recessed border border-outline px-4 py-3 text-[13px]">
+                <div className="flex items-center justify-between gap-2">
+                <span>Past Local Runs ({localRunCount})</span>
+                {localRunCount > 0 && <button type="button" className="text-button" onClick={() => { try { const runs = JSON.parse(localStorage.getItem("carevoice_local_history_v1") || "[]") as Array<{ id: string; residentId: ActiveResidentId; completedAt: string; summaryHeadline: string; keyTakeaway: string; transcript: Array<{ speaker: string; text: string }> }>; setPastRuns(runs.filter(run => run.residentId === residentId)); } catch { setPastRuns([]); } }}>View saved debriefs</button>}
+                {localRunCount > 0 && <button type="button" className="text-button" onClick={onClearLocalData}>Clear Local Data</button>}
+                </div>
+                {pastRuns.map(run => <details key={run.id} className="rounded-lg border border-outline bg-surface-container p-3"><summary className="cursor-pointer font-medium">{new Date(run.completedAt).toLocaleString()} · {run.summaryHeadline}</summary><p className="mt-2 text-on-surface-variant">{run.keyTakeaway}</p><ol className="mt-2 max-h-40 overflow-auto space-y-1 text-xs">{run.transcript.map((turn, index) => <li key={`${run.id}-${index}`}><strong>{turn.speaker === "student" ? "You" : resident.name}:</strong> {turn.text}</li>)}</ol></details>)}
+              </div>
               <label className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 rounded-[14px] bg-surface-recessed border border-outline text-[13px] font-medium text-on-surface-variant">
                 <span>Speech accent</span>
                 <select

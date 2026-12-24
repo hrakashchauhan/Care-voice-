@@ -75,6 +75,12 @@ export function FullConversationReview({
     );
   };
 
+  const handleReadStudentTurn = (text: string) => {
+    voiceAudio.stop();
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+  };
+
   const handleExportPdf = () => {
     window.print();
   };
@@ -283,6 +289,7 @@ export function FullConversationReview({
                       <span className="text-[12px] text-on-surface-variant tabular-nums">
                         You · {turn.timestamp}
                       </span>
+                      <button type="button" onClick={() => handleReadStudentTurn(turn.text)} className="no-print text-[12px] text-primary underline underline-offset-2" aria-label="Read back your turn">Read back</button>
                     </div>
                   );
                 }

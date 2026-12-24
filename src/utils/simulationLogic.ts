@@ -53,11 +53,17 @@ export function mergeMemoryFacts(
     const text = raw.text.trim();
     if (!text) continue;
     const key = text.toLowerCase();
-    if (seen.has(key)) continue;
+    if (seen.has(key)) {
+      if (raw.type === "student") {
+        const existingIndex = next.findIndex((fact) => fact.text.toLowerCase() === key);
+        if (existingIndex >= 0) next[existingIndex] = { ...next[existingIndex], type: "student" };
+      }
+      continue;
+    }
     seen.add(key);
     next.push({
       text,
-      type: raw.type === "concern" ? "concern" : "comfort",
+      type: raw.type === "concern" ? "concern" : raw.type === "student" ? "student" : "comfort",
     });
   }
 
