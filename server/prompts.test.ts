@@ -42,6 +42,8 @@ describe("CareVoice server/prompts", () => {
     const ids = {
       sessionId: "00000000-0000-4000-8000-000000000000",
       requestId: "00000000-0000-4000-8000-000000000001",
+      sessionToken: "x".repeat(40), residentId: "margaret", studentRole: "unspecified", accentLocale: "en-AU",
+      history: [], trustScore: 4, memoryFacts: [], distressTriggered: false,
     };
     assert.ok(TurnRequestSchema.safeParse({...ids, audioBase64, mimeType:"audio/mp4; codecs=mp4a.40.2"}).success);
     assert.ok(!TurnRequestSchema.safeParse({...ids, audioBase64, mimeType:"audio/webm"}).success);
@@ -51,6 +53,8 @@ describe("CareVoice server/prompts", () => {
     const ids = {
       sessionId: "00000000-0000-4000-8000-000000000000",
       requestId: "00000000-0000-4000-8000-000000000001",
+      sessionToken: "x".repeat(40), residentId: "margaret", studentRole: "unspecified", accentLocale: "en-AU",
+      history: [], trustScore: 4, memoryFacts: [], distressTriggered: false,
     };
     const validText = TurnRequestSchema.safeParse({
       ...ids,
@@ -81,7 +85,8 @@ describe("CareVoice server/prompts", () => {
       fallbackText: "Hello",
       trustScore: 10,
       memoryFacts: [{ text: "forged", type: "comfort" }],
-    }).success, false);
+    }).success, true);
+    assert.equal(TurnRequestSchema.safeParse({ ...ids, fallbackText: "Hello", unknown: true }).success, false);
   });
 
   it("enforces TurnModelOutputSchema bounds (-3..+2) and normalizes empty recalled_memory to null", () => {
@@ -366,5 +371,14 @@ describe("CareVoice server/prompts", () => {
     assert.match(fb.userPrompt, /Turn 1: 6\/10/);
     assert.match(fb.userPrompt, /§2\.1/);
 
+  });
+
+  it("keeps the static system prefix identical as turn state changes", () => {
+    const first = buildTurnSystemInstruction("margaret", "female", 4);
+    const second = buildTurnSystemInstruction("margaret", "male", 8);
+    const marker = "Student role:";
+    assert.ok(first.startsWith(second.slice(0, second.indexOf(marker))));
+    assert.ok(first.indexOf(marker) > 0);
+    assert.ok(first.length + 3500 < 6000, "static instructions and bounded turn data stay near the 1,800-token target");
   });
 });

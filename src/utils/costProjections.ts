@@ -8,21 +8,21 @@ export interface AvatarCostProjection {
 const PRODUCTION_PROJECTIONS: AvatarCostProjection[] = [
   {
     provider: "Anam AI",
-    fiveMinuteUsd: 5 * 0.12,
-    basis: "Growth-plan overage rate ($0.12/min; $299/month includes 2,000 minutes).",
+    fiveMinuteUsd: 0.75,
+    basis: "$299 / 2,000 included minutes × 5; excludes STT, LLM, and TTS.",
     sourceUrl: "https://anam.ai/pricing",
   },
   {
     provider: "Tavus CVI",
-    fiveMinuteUsd: (59 / 175) * 5,
-    basis: "Builder-plan allocation average ($59/month includes 175 conversation minutes).",
+    fiveMinuteUsd: 1.70,
+    basis: "$59 / 175 included minutes × 5; overage is about $1.75.",
     sourceUrl: "https://www.tavus.io/pricing",
   },
   {
     provider: "HeyGen Realtime (LiveAvatar FULL)",
-    fiveMinuteUsd: (99 / (1100 / 2)) * 5,
-    basis: "Essential-plan allocation average ($99/month; 1,100 credits at 2 credits/minute).",
-    sourceUrl: "https://docs.liveavatar.com/docs/faq/credits",
+    fiveMinuteUsd: 0.90,
+    basis: "$99 / 550 included FULL-mode minutes × 5.",
+    sourceUrl: "https://help.heygen.com/en/articles/10035615-how-to-get-started-with-liveavatar",
   },
 ];
 

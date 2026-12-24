@@ -1,5 +1,4 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { AGED_CARE_POLICY } from "../knowledge/agedCarePolicy.ts";
 
 export interface PolicyClause {
   id: string;
@@ -11,7 +10,6 @@ export interface RetrievedPolicyClause extends PolicyClause {
   score: number;
 }
 
-const POLICY_PATH = fileURLToPath(new URL("../knowledge/aged-care-policy.md", import.meta.url));
 const CLAUSE_PATTERN = /^###\s+(§[\d.]+)\s+[—-]\s+(.+)\r?\n([\s\S]*?)(?=^###\s+§|\s*$)/gm;
 
 export function parsePolicyClauses(markdown: string): PolicyClause[] {
@@ -26,7 +24,7 @@ export function parsePolicyClauses(markdown: string): PolicyClause[] {
   return clauses;
 }
 
-const POLICY_CLAUSES = parsePolicyClauses(readFileSync(POLICY_PATH, "utf8"));
+const POLICY_CLAUSES = [...AGED_CARE_POLICY];
 if (POLICY_CLAUSES.length !== 8) {
   throw new Error(`Expected 8 fictional policy clauses; found ${POLICY_CLAUSES.length}.`);
 }
@@ -51,7 +49,7 @@ for (const document of DOCUMENTS) {
 
 export function retrievePolicy(
   query: string,
-  topK = 3
+  topK = 2
 ): { clauses: RetrievedPolicyClause[]; elapsedMs: number } {
   const startedAt = performance.now();
   const queryTerms = [...new Set(tokenize(query))].slice(0, 80);

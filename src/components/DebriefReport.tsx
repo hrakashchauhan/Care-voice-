@@ -468,6 +468,7 @@ export function DebriefReport({
                     <p className="text-[14px] leading-[22px] text-on-surface-variant text-pretty">
                       {data.coaching}
                     </p>
+                    {report?.policyCitations?.[{ communication: 0, consent: 1, dignity: 2 }[key]] && <span className="text-[11px] text-primary">[Policy {report.policyCitations[{ communication: 0, consent: 1, dignity: 2 }[key]].id}]</span>}
                   </div>
 
                   <blockquote className="p-4 rounded-[12px] bg-surface-recessed border border-outline-recessed flex flex-col gap-1.5">

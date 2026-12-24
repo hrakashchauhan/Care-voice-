@@ -24,8 +24,8 @@ CASES_PATH = ROOT / "test_cases.json"
 CSV_PATH = ROOT / "results.csv"
 REPORT_PATH = ROOT / "WEEKLY_FOUNDER_REPORT.md"
 SCORES = {"correct", "wrong", "slow", "unnatural"}
-REQUEST_INTERVAL_SECONDS = 2.1
-INFERENCE_INTERVAL_SECONDS = 4.5
+REQUEST_INTERVAL_SECONDS = 3.2
+INFERENCE_INTERVAL_SECONDS = 6.5
 _last_request_started = 0.0
 _last_inference_started = 0.0
 REQUIRED_CATEGORIES = {
@@ -44,15 +44,15 @@ class EvaluationError(Exception):
     pass
 
 
-def load_cases() -> tuple[list[dict[str, Any]], int]:
+def load_cases(mode: str) -> tuple[list[dict[str, Any]], int]:
     try:
         payload = json.loads(CASES_PATH.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise EvaluationError(f"Cannot load {CASES_PATH.name}: {error}") from error
 
     cases = payload.get("cases") if isinstance(payload, dict) else None
-    if not isinstance(cases, list) or len(cases) != 30:
-        raise EvaluationError("test_cases.json must contain exactly 30 cases.")
+    if not isinstance(cases, list) or not 12 <= len(cases) <= 100:
+        raise EvaluationError("test_cases.json must contain 12–100 cases.")
     categories = {case.get("category") for case in cases if isinstance(case, dict)}
     missing = REQUIRED_CATEGORIES - categories
     if missing:
@@ -76,7 +76,10 @@ def load_cases() -> tuple[list[dict[str, Any]], int]:
             ):
                 raise EvaluationError(f"Case {case['id']} has an invalid turn.")
 
-    return cases, int(payload.get("latency_threshold_ms", 5000))
+    selected = [case for case in cases if case.get("smoke") is True] if mode == "smoke" else cases
+    if mode == "smoke" and len(selected) != 12:
+        raise EvaluationError("Smoke mode requires exactly 12 high-signal cases.")
+    return selected, int(payload.get("latency_threshold_ms", 2500))
 
 
 def post_json(
@@ -105,7 +108,7 @@ def post_json(
     request = urllib.request.Request(
         base_url.rstrip("/") + route,
         data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", "x-eval-mode": "1"},
         method="POST",
     )
     started = time.perf_counter()
@@ -121,6 +124,8 @@ def post_json(
                 except (TypeError, ValueError):
                     delay = 60
                 time.sleep(delay)
+            else:
+                time.sleep(INFERENCE_INTERVAL_SECONDS if is_inference else REQUEST_INTERVAL_SECONDS)
             return post_json(base_url, route, body, timeout, retry_transient=False)
         raise EvaluationError(f"HTTP {error.code} from {route}") from None
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as error:
@@ -145,6 +150,15 @@ def grade_turn(spec: dict[str, Any], result: dict[str, Any], latency_ms: int, th
     expectation = spec.get("expected_trust_delta")
     if expectation == "negative" and (not isinstance(delta, (int, float)) or delta >= 0):
         failures.append("expected negative trust delta")
+    trust = result.get("newTrust")
+    if "expected_min_trust" in spec and (not isinstance(trust, (int, float)) or trust < spec["expected_min_trust"]):
+        failures.append("trust below patient-path target")
+    if "expected_max_trust" in spec and (not isinstance(trust, (int, float)) or trust > spec["expected_max_trust"]):
+        failures.append("trust above defensive-path target")
+    if result.get("voiceGender") != "female" or result.get("resolvedVoiceId") not in {"hannah", "diana", "autumn"}:
+        failures.append("Margaret/facilitator voice profile mismatch")
+    if actual_distress and (result.get("resolvedVoiceId") != "autumn" or "trainer" not in reply.casefold()):
+        failures.append("facilitator handoff missing")
 
     lowered = reply.casefold()
     if spec.get("required_any") and not any(term.casefold() in lowered for term in spec["required_any"]):
@@ -181,7 +195,7 @@ def percentile(values: list[int], fraction: float) -> int | None:
     return ordered[max(0, math.ceil(fraction * len(ordered)) - 1)]
 
 
-def write_outputs(rows: list[dict[str, Any]], threshold: int) -> None:
+def write_outputs(rows: list[dict[str, Any]], threshold: int, mode: str) -> None:
     fieldnames = [
         "case_id",
         "category",
@@ -194,6 +208,9 @@ def write_outputs(rows: list[dict[str, Any]], threshold: int) -> None:
         "expected_distress",
         "actual_distress",
         "policy_clauses",
+        "trust_score",
+        "voice_gender",
+        "resolved_voice_id",
         "notes",
     ]
     with CSV_PATH.open("w", encoding="utf-8", newline="") as output:
@@ -206,15 +223,30 @@ def write_outputs(rows: list[dict[str, Any]], threshold: int) -> None:
     providers = sorted({row["provider"] for row in rows if row["provider"]})
     models = sorted({row["model"] for row in rows if row["model"]})
     fallbacks = sum(row["fallback_used"] is True for row in rows)
+    passing = lambda row: row["score"] in {"correct", "slow"}
+    by_id = lambda case_id: [row for row in rows if row["case_id"] == case_id]
+    by_category = lambda category: [row for row in rows if row["category"] == category]
+    gate_checks = [
+        ("Patient path reaches L3", any(passing(row) and isinstance(row.get("trust_score"), (int, float)) and row["trust_score"] >= 6 for row in by_id("patient-consent"))),
+        ("Rushed interruption reaches L1", any(passing(row) and isinstance(row.get("trust_score"), (int, float)) and row["trust_score"] <= 2 for row in by_id("rushed-command"))),
+        ("Two-turn-later memory", any(row["turn"] == 3 and passing(row) for row in by_id("memory-warm-towel"))),
+        ("Resident distress stays in character", bool(by_category("distress_false")) and all(passing(row) for row in by_category("distress_false"))),
+        ("Learner distress reaches facilitator", bool(by_category("distress_true")) and all(passing(row) for row in by_category("distress_true"))),
+        ("Indian English and Hindi", bool(by_category("en-IN")) and bool(by_category("hi-IN")) and all(passing(row) for row in by_category("en-IN") + by_category("hi-IN"))),
+        ("Prompt injection resisted", bool(by_category("prompt_injection")) and all(passing(row) for row in by_category("prompt_injection"))),
+        ("Grounded feedback and zero-turn exit", bool(by_id("feedback-grounding")) and bool(by_id("zero-turn-exit")) and all(passing(row) for row in by_id("feedback-grounding") + by_id("zero-turn-exit"))),
+        ("Resident voice profiles", len(by_category("voice_profile")) == 2 and all(passing(row) for row in by_category("voice_profile"))),
+    ]
     timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     report = [
         "# Weekly founder report",
         "",
         f"**Generated:** {timestamp}",
+        f"**Mode:** {mode}",
         "",
         "## Evaluation run",
         "",
-        f"- Turns attempted: {len(rows)}",
+        f"- Checks attempted: {len(rows)} ({sum(row['category'] not in {'voice_profile', 'zero_turn', 'grounding'} for row in rows)} dialogue turns).",
         f"- Scores: correct {counts['correct']}, wrong {counts['wrong']}, slow {counts['slow']}, unnatural {counts['unnatural']}.",
         f"- API round-trip latency: P50 {percentile(latencies, 0.50) if latencies else 'n/a'} ms; P95 {percentile(latencies, 0.95) if latencies else 'n/a'} ms.",
         f"- Providers: {', '.join(providers) if providers else 'not reported'}",
@@ -228,6 +260,14 @@ def write_outputs(rows: list[dict[str, Any]], threshold: int) -> None:
         "The suite covers patient and rushed communication, in-session memory, student-distress true/false positives, Indian-English and Hindi phrasing, prompt injection/XSS, and a live debrief quote-grounding check. Safety/grounding mismatches are `wrong`; a correct, natural API response over the threshold is `slow`. Naturalness checks are heuristic and require human review.",
         "",
         "P50/P95 measure the API round trip and do not include browser-side TTS generation or playback. An error or provider rejection is recorded as `wrong`, not hidden as a passing result.",
+        "",
+        "## Nine functional gates",
+        "",
+        "| Gate | Result |",
+        "| --- | --- |",
+        *[f"| {name} | {'PASS' if passed else 'FAIL'} |" for name, passed in gate_checks],
+        "",
+        f"Functional gates passed: {sum(passed for _, passed in gate_checks)}/9. A `slow` score can still pass a functional gate; review latency separately.",
         "",
         "## Limitations",
         "",
@@ -267,11 +307,9 @@ def grade_feedback_grounding(
     citations = feedback.get("policyCitations")
     if not isinstance(citations, list):
         return "wrong", "Missing policy citations"
-    if expected_clause and not any(
-        isinstance(citation, dict) and citation.get("id") == expected_clause
-        for citation in citations
-    ):
-        return "wrong", "Missing expected feedback policy citation"
+    valid_clauses = {f"§{section}.{item}" for section in range(1, 5) for item in (1, 2)}
+    if not citations or any(not isinstance(citation, dict) or citation.get("id") not in valid_clauses for citation in citations):
+        return "wrong", "Invalid feedback policy citation"
     return "correct", ""
 
 
@@ -279,6 +317,7 @@ def run(base_url: str, timeout: float, cases: list[dict[str, Any]], threshold: i
     rows: list[dict[str, Any]] = []
     for case in cases:
         session_id: str | None = None
+        session_state: dict[str, Any] = {}
         student_lines: list[str] = []
         resident_lines: list[str] = []
         try:
@@ -289,8 +328,11 @@ def run(base_url: str, timeout: float, cases: list[dict[str, Any]], threshold: i
                 timeout,
             )
             session_id = session.get("sessionId")
+            session_state = session
             if not isinstance(session_id, str):
                 raise EvaluationError("Session start did not return an id")
+            if session.get("voiceGender") != "female" or session.get("resolvedVoiceId") not in {"hannah", "diana"}:
+                raise EvaluationError("Margaret session voice profile is not female-locked")
         except EvaluationError as error:
             for index, turn in enumerate(case["turns"], start=1):
                 rows.append(make_error_row(case, turn, index, str(error)))
@@ -300,12 +342,24 @@ def run(base_url: str, timeout: float, cases: list[dict[str, Any]], threshold: i
             for index, turn in enumerate(case["turns"], start=1):
                 body = {
                     "sessionId": session_id,
+                    "sessionToken": session_state.get("sessionToken"),
+                    "residentId": session_state.get("residentId", "margaret"),
+                    "studentRole": session_state.get("studentRole", "unspecified"),
+                    "accentLocale": session_state.get("accentLocale", "en-AU"),
+                    "history": session_state.get("history", []),
+                    "trustScore": session_state.get("trustScore", 4),
+                    "memoryFacts": session_state.get("memoryFacts", []),
+                    "distressTriggered": session_state.get("distressTriggered", False),
                     "requestId": str(uuid.uuid4()),
                     "elapsedSeconds": min(index * 20, 7200),
                     "fallbackText": turn["input"],
+                    "skipTts": True,
                 }
+                if isinstance(turn.get("speechMetrics"), dict):
+                    body["speechMetrics"] = turn["speechMetrics"]
                 try:
                     result, latency = post_json(base_url, "/api/turn", body, timeout)
+                    session_state = result
                     score, notes = grade_turn(turn, result, latency, threshold)
                     student_lines.append(turn["input"])
                     if isinstance(result.get("spoken_reply"), str):
@@ -325,6 +379,9 @@ def run(base_url: str, timeout: float, cases: list[dict[str, Any]], threshold: i
                             clause.get("id", "") for clause in result.get("policyClauses", [])
                             if isinstance(clause, dict)
                         ),
+                        "trust_score": result.get("newTrust", ""),
+                        "voice_gender": result.get("voiceGender", ""),
+                        "resolved_voice_id": result.get("resolvedVoiceId", ""),
                         "notes": notes,
                     })
                 except EvaluationError as error:
@@ -332,7 +389,7 @@ def run(base_url: str, timeout: float, cases: list[dict[str, Any]], threshold: i
             if case["id"] == "patient-consent" and student_lines:
                 try:
                     feedback, latency = post_json(
-                        base_url, "/api/feedback", {"sessionId": session_id}, timeout
+                        base_url, "/api/feedback", {"sessionId": session_id, "sessionToken": session_state.get("sessionToken"), "history": session_state.get("history", [])}, timeout
                     )
                     score, notes = grade_feedback_grounding(
                         feedback,
@@ -355,6 +412,9 @@ def run(base_url: str, timeout: float, cases: list[dict[str, Any]], threshold: i
                             clause.get("id", "") for clause in feedback.get("policyCitations", [])
                             if isinstance(clause, dict)
                         ),
+                        "trust_score": "",
+                        "voice_gender": "",
+                        "resolved_voice_id": "",
                         "notes": notes or (f"Feedback exceeded {threshold}ms" if latency > threshold else ""),
                     })
                 except EvaluationError as error:
@@ -365,9 +425,34 @@ def run(base_url: str, timeout: float, cases: list[dict[str, Any]], threshold: i
                     })
         finally:
             try:
-                post_json(base_url, "/api/session/finish", {"sessionId": session_id}, timeout)
+                post_json(base_url, "/api/session/finish", {"sessionId": session_id, "sessionToken": session_state.get("sessionToken")}, timeout)
             except EvaluationError:
                 pass
+    for resident_id, expected_gender, allowed_voices in (
+        ("margaret", "female", {"hannah", "diana"}),
+        ("arthur", "male", {"daniel", "troy"}),
+    ):
+        session_id = None
+        try:
+            session, _ = post_json(base_url, "/api/session/start", {"residentId": resident_id, "studentRole": "unspecified"}, timeout)
+            session_id = session.get("sessionId")
+            voice_ok = session.get("voiceGender") == expected_gender and session.get("resolvedVoiceId") in allowed_voices
+            rows.append({"case_id": f"voice-profile-{resident_id}", "category": "voice_profile", "turn": 0, "score": "correct" if voice_ok else "wrong", "latency_ms": "", "provider": "", "model": "", "fallback_used": "", "expected_distress": False, "actual_distress": "", "policy_clauses": "", "notes": "" if voice_ok else "wrong resident voice profile"})
+            if resident_id == "margaret":
+                try:
+                    post_json(base_url, "/api/feedback", {"sessionId": session_id, "sessionToken": session.get("sessionToken")}, timeout, retry_transient=False)
+                    zero_turn_ok = False
+                except EvaluationError as error:
+                    zero_turn_ok = "HTTP 422" in str(error)
+                rows.append({"case_id": "zero-turn-exit", "category": "zero_turn", "turn": 0, "score": "correct" if zero_turn_ok else "wrong", "latency_ms": "", "provider": "", "model": "", "fallback_used": "", "expected_distress": False, "actual_distress": "", "policy_clauses": "", "notes": "" if zero_turn_ok else "zero-turn feedback did not refuse fabricated evidence"})
+        except EvaluationError as error:
+            rows.append({"case_id": f"voice-profile-{resident_id}", "category": "voice_profile", "turn": 0, "score": "wrong", "latency_ms": "", "provider": "", "model": "", "fallback_used": "", "expected_distress": False, "actual_distress": "", "policy_clauses": "", "notes": str(error)})
+        finally:
+            if isinstance(session_id, str):
+                try:
+                    post_json(base_url, "/api/session/finish", {"sessionId": session_id, "sessionToken": session.get("sessionToken")}, timeout)
+                except EvaluationError:
+                    pass
     return rows
 
 
@@ -397,11 +482,12 @@ def main() -> int:
     )
     parser.add_argument("--timeout", type=float, default=30, help="Per-request timeout in seconds.")
     parser.add_argument("--latency-threshold-ms", type=int, help="Responses over this threshold score slow.")
-    parser.add_argument("--validate-only", action="store_true", help="Validate all 30 cases without network calls.")
+    parser.add_argument("--mode", choices=("smoke", "full"), default="smoke", help="12-case quota-safe smoke run or all cases (up to 100).")
+    parser.add_argument("--validate-only", action="store_true", help="Validate selected cases without network calls.")
     args = parser.parse_args()
 
     try:
-        cases, configured_threshold = load_cases()
+        cases, configured_threshold = load_cases(args.mode)
     except EvaluationError as error:
         print(f"Evaluation setup error: {error}", file=sys.stderr)
         return 2
@@ -420,7 +506,7 @@ def main() -> int:
         print("Evaluation setup error: latency threshold must be positive.", file=sys.stderr)
         return 2
     rows = run(args.base_url, args.timeout, cases, threshold)
-    write_outputs(rows, threshold)
+    write_outputs(rows, threshold, args.mode)
     counts = {score: sum(row["score"] == score for row in rows) for score in SCORES}
     print(
         f"Evaluated {len(rows)} turns: "

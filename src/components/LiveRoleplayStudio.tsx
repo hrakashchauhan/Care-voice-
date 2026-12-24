@@ -113,6 +113,7 @@ export function LiveRoleplayStudio({
   const [desktopPanelOpen, setDesktopPanelOpen] = useState(true);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [architectureOpen, setArchitectureOpen] = useState(false);
+  const interruptedResidentRef = useRef(false);
   const [activeTab, setActiveTab] = useState<"transcript" | "inspector">(
     "transcript"
   );
@@ -232,7 +233,7 @@ export function LiveRoleplayStudio({
       activeResidentAudio.moodLevel,
       activeResidentAudio.audioBase64,
       activeResidentAudio.audioMimeType,
-      setPlayback,
+      (next) => setPlayback((current) => ({ ...current, ...next, voiceName: next.voiceName ?? current.voiceName, voiceGender: next.voiceGender ?? current.voiceGender })),
       {
         turnId: activeResidentAudio.id,
         ttsEngine,
@@ -249,9 +250,11 @@ export function LiveRoleplayStudio({
       audioContext: voiceAudio.getAudioContextState(),
       ttsError: playback.ttsError ?? null,
       ttsMs: playback.ttsMs,
+      voiceName: playback.voiceName,
+      voiceGender: playback.voiceGender,
       ttsTurnId: playback.ttsTurnId ?? null,
     });
-  }, [playback.isPlaying, playback.usingFallback, playback.ttsEngine, playback.ttsError, playback.ttsMs, playback.ttsTurnId, onDiagnosticAudioChange]);
+  }, [playback.isPlaying, playback.usingFallback, playback.ttsEngine, playback.ttsError, playback.ttsMs, playback.ttsTurnId, playback.voiceName, playback.voiceGender, onDiagnosticAudioChange]);
 
   // Cleanup audio & mic recorder on unmount
   useEffect(() => {
@@ -293,6 +296,7 @@ export function LiveRoleplayStudio({
     const id = ++captureId.current;
     onDismissError();
     setShortTapHint(null);
+    interruptedResidentRef.current = playback.isPlaying;
     voiceAudio.stop();
     setPlayback((p) => ({ ...p, isPlaying: false }));
     setMicBlocked(false);
@@ -331,6 +335,8 @@ export function LiveRoleplayStudio({
     isThinking,
     isGeneratingDebrief,
     isRecording,
+    playback.isPlaying,
+    speechLocale,
     onDismissError,
     onDiagnosticAudioChange,
   ]);
@@ -357,11 +363,15 @@ export function LiveRoleplayStudio({
       showShortTapHint();
       return;
     }
+    const wordCount = recorded.fallbackText?.trim().split(/\s+/).filter(Boolean).length ?? 0;
+    const speechMetrics = { durationMs: Math.round(recorded.durationMs), wordCount, wordsPerMinute: recorded.durationMs > 0 ? Math.round(wordCount * 60000 / recorded.durationMs) : 0, interruptedResident: interruptedResidentRef.current };
+    interruptedResidentRef.current = false;
     if (recorded.fallbackText?.trim()) {
       onDiagnosticAudioChange?.({ mic: "Ready", stt: "WebSpeech" });
       onSendTurn({
         fallbackText: recorded.fallbackText.trim(),
         sttMs: recorded.sttMs,
+        speechMetrics,
       });
       return;
     }
@@ -370,6 +380,7 @@ export function LiveRoleplayStudio({
       onSendTurn({
         audioBase64: recorded.audioBase64,
         mimeType: recorded.mimeType,
+        speechMetrics,
       });
       return;
     }
@@ -531,7 +542,7 @@ export function LiveRoleplayStudio({
           lineToSpeak,
           residentId,
           evaluator.moodLevel,
-          setPlayback,
+          (next) => setPlayback((current) => ({ ...current, ...next, voiceName: next.voiceName ?? current.voiceName, voiceGender: next.voiceGender ?? current.voiceGender })),
           {
             voiceStyleCue:
               latestResidentTurn?.voiceStyleCue || openingVoiceStyleCue,
@@ -544,7 +555,7 @@ export function LiveRoleplayStudio({
           lineToSpeak,
           residentId,
           evaluator.moodLevel,
-          setPlayback,
+          (next) => setPlayback((current) => ({ ...current, ...next, voiceName: next.voiceName ?? current.voiceName, voiceGender: next.voiceGender ?? current.voiceGender })),
           openingVoiceStyleCue,
           { ttsEngine, speechLocale }
         );
@@ -1074,7 +1085,7 @@ export function LiveRoleplayStudio({
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         {telemetry.policyClauses.map((clause) => (
                           <span key={clause.id} className="rounded-full bg-primary-container px-2 py-0.5 text-[10px] font-medium text-primary" title={clause.title}>
-                            Policy {clause.id}
+                            [Policy {clause.id}]
                           </span>
                         ))}
                       </div>
@@ -1085,6 +1096,7 @@ export function LiveRoleplayStudio({
             </section>
 
             <section className="flex flex-col gap-2 p-3 rounded-[14px] bg-surface-recessed border border-outline-recessed" aria-label="Five-minute avatar cost comparison">
+              <p className="text-xs text-on-surface">Voice: {playback.voiceName ?? "Awaiting browser voice"} · {playback.voiceGender === "male" ? "Male" : "Female"}</p>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-medium uppercase tracking-[0.05em] text-on-surface-variant">Avatar cost · 5 minutes</span>
                 <span className="text-xs font-semibold tabular-nums text-success">$0.00 prototype</span>
@@ -1107,7 +1119,7 @@ export function LiveRoleplayStudio({
                   </span>
                 </a>
               ))}
-              <p className="text-[10px] leading-4 text-on-surface-variant">Illustrative vendor-plan math, not a quote; excludes LLM/STT and requires verifying current terms. Anam uses overage rate; other figures allocate listed monthly plans across included minutes.</p>
+              <p className="text-[10px] leading-4 text-on-surface-variant">$0.00 prototype avatar spend on eligible free tiers. Production scenarios are illustrative, exclude model and transcription costs, and are not vendor quotes.</p>
               <button type="button" onClick={() => setArchitectureOpen(true)} className="min-h-10 rounded-lg border border-outline bg-surface-container px-3 text-xs font-semibold text-primary hover:bg-primary-container">
                 System Architecture
               </button>

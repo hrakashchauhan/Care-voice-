@@ -203,6 +203,7 @@ export default function App() {
     queryInit.residentOverride ?? "margaret"
   );
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [studentRole, setStudentRole] = useState<StudentRole>("unspecified");
   const [inputMode, setInputMode] = useState<"voice" | "text">(
     queryInit.modeOverride ?? "voice"
@@ -381,6 +382,7 @@ export default function App() {
     const fresh = createInitialState(nextResident);
     setTranscript(fresh.transcript);
     setSessionId(null);
+    setSessionToken(null);
     setEvaluator(fresh.evaluator);
     setTrustHistory([
       {
@@ -420,11 +422,12 @@ export default function App() {
       const res = await requestWithDiagnostics("/api/session/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ residentId, studentRole }),
+        body: JSON.stringify({ residentId, studentRole, accentLocale: speechLocale, skipTts: false }),
       });
 
       const data = (await res.json()) as {
         sessionId?: string;
+        sessionToken?: string;
         openingLine?: string;
         trustScore?: number;
         mood?: MargaretMood;
@@ -463,6 +466,8 @@ export default function App() {
         throw new Error("The resident opening could not be generated. Please try again.");
       }
       setSessionId(String(data.sessionId));
+      if (!data.sessionToken) throw new Error("The server did not return a verified session token.");
+      setSessionToken(data.sessionToken);
       const startTrust = clampTrust(Number(data.trustScore ?? 4));
       const moodDisplay = getMoodFromTrust(residentId, startTrust);
       const moodLevel =
@@ -586,7 +591,7 @@ export default function App() {
     const typedText = payload.fallbackText?.trim();
     const hasAudio = Boolean(payload.audioBase64 && payload.mimeType);
     if (!hasAudio && !typedText) return;
-    if (!sessionId) {
+    if (!sessionId || !sessionToken) {
       setErrorMessage("Your practice session is not available. Return to the brief and start again.");
       return;
     }
@@ -621,12 +626,21 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sessionId,
+          sessionToken,
+          residentId,
+          studentRole,
+          accentLocale: speechLocale,
+          history: transcript.filter((turn) => !turn.isFacilitator).slice(-16).map((turn) => ({ speaker: turn.speaker, text: turn.text, trust: turn.trust })),
+          trustScore: evaluator.trust,
+          memoryFacts: evaluator.memoryFacts,
+          distressTriggered,
           requestId,
           elapsedSeconds: nowSeconds,
           audioBase64: payload.audioBase64,
           mimeType: payload.mimeType,
           fallbackText: typedText,
           clientSttMs: payload.sttMs,
+          speechMetrics: payload.speechMetrics,
         }),
       });
 
@@ -642,6 +656,8 @@ export default function App() {
         );
         throw new Error(data?.error || "Unable to get resident response.");
       }
+      if (typeof data.sessionToken !== "string") throw new Error("The verified session state was not returned.");
+      setSessionToken(data.sessionToken);
 
       const delta = Math.max(
         -3,
@@ -845,7 +861,7 @@ export default function App() {
     if (isGeneratingDebrief) return;
     const dialogue = transcript.filter((t, i) => !t.isFacilitator && !transcript[i+1]?.isFacilitator);
     const hasStudentTurn = dialogue.some((t) => t.speaker === "student");
-    if (!sessionId) {
+    if (!sessionId || !sessionToken) {
       setDebriefError("This practice is no longer active. Start a new practice to continue.");
       return;
     }
@@ -862,13 +878,14 @@ export default function App() {
         const response = await requestWithDiagnostics("/api/session/finish", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sessionId }),
+          body: JSON.stringify({ sessionId, sessionToken }),
         });
         if (!response.ok) {
           const data = await response.json();
           throw new Error(data.error || "Could not save the completed practice.");
         }
         setSessionId(null);
+        setSessionToken(null);
       } catch (error) {
         setDebriefError(error instanceof Error ? error.message : "Could not save the completed practice.");
       }
@@ -885,7 +902,7 @@ export default function App() {
       const res = await requestWithDiagnostics("/api/feedback", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId }),
+        body: JSON.stringify({ sessionId, sessionToken, history: transcript.filter((turn) => !turn.isFacilitator).slice(-16).map((turn) => ({ speaker: turn.speaker, text: turn.text, trust: turn.trust })) }),
       });
 
       const data = await res.json();
@@ -922,6 +939,7 @@ export default function App() {
 
       setDebriefReport(data as DebriefReportData);
       setSessionId(null);
+      setSessionToken(null);
     } catch (err) {
       const msg =
         err instanceof Error

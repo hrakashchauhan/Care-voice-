@@ -5,6 +5,7 @@ export const MIN_RECORDING_MS = 400;
 export function sanitizeVerbatimDialogue(rawText: string): string {
   return rawText
     .replace(/\[[^\]]*\]|\([^)]*\)|\*[^*]+\*/g, " ")
+    .trim()
     .replace(/^(?:say|speak|whisper|reply)\s+[a-z ,]+:\s*/i, "")
     .replace(/^(?:margaret|arthur|facilitator|simulation facilitator)\s*:\s*/i, "")
     .replace(/\s+/g, " ")
@@ -19,10 +20,37 @@ export interface PlaybackState {
   duration: number;
   usingFallback: boolean;
   activeTurnId?: string | null;
-  ttsEngine?: "AudioClip" | "Kokoro" | "SpeechSynth" | "Idle";
+  ttsEngine?: "AudioClip" | "SpeechSynth" | "Idle";
   ttsError?: string | null;
   ttsMs?: number;
   ttsTurnId?: string | null;
+  voiceName?: string | null;
+  voiceGender?: "female" | "male";
+}
+
+const FEMALE = /\b(karen|catherine|aria|jenny|zira|samantha|victoria|female)\b|google us english(?:\b|$)/i;
+const MALE = /\b(david|mark|george|daniel|guy|ryan|james|alex|oliver|male)\b/i;
+
+export function selectBrowserVoice(voices: SpeechSynthesisVoice[], gender: "female" | "male", locale: string): SpeechSynthesisVoice | null {
+  const wanted = gender === "female" ? FEMALE : MALE;
+  const blocked = gender === "female" ? MALE : FEMALE;
+  const eligible = voices.filter((voice) => wanted.test(voice.name) && !blocked.test(voice.name));
+  const language = locale.toLowerCase().split("-")[0];
+  return eligible.find((voice) => voice.lang.toLowerCase().replace("_", "-") === locale.toLowerCase())
+    ?? eligible.find((voice) => voice.lang.toLowerCase().startsWith(language))
+    ?? eligible.find((voice) => voice.lang.toLowerCase().startsWith("en"))
+    ?? null;
+}
+
+export async function waitForVoices(synthesis: SpeechSynthesis, timeoutMs = 800): Promise<SpeechSynthesisVoice[]> {
+  const initial = synthesis.getVoices();
+  if (initial.length) return initial;
+  return await new Promise((resolve) => {
+    let settled = false;
+    const done = () => { if (settled) return; settled = true; clearTimeout(timer); synthesis.removeEventListener("voiceschanged", done); resolve(synthesis.getVoices()); };
+    const timer = setTimeout(done, timeoutMs);
+    synthesis.addEventListener("voiceschanged", done);
+  });
 }
 
 export interface RecordedAudioResult {
@@ -182,11 +210,10 @@ class VoiceAudioController {
   private turnClipCache = new Map<string, {
     audioBase64: string;
     mimeType: string;
-    engine: "AudioClip" | "Kokoro";
+    engine: "AudioClip";
   }>();
   private lineUrlCache = new Map<string, string>();
   private turnUrlCache = new Map<string, string>();
-  private kokoroModelPromise: Promise<import("kokoro-js").KokoroTTS> | null = null;
 
   getAudioContextState(): "running" | "suspended" {
     return this.audioCtx?.state === "running" ? "running" : "suspended";
@@ -252,7 +279,7 @@ class VoiceAudioController {
     turnId: string,
     audioBase64: string | null | undefined,
     mimeType: string | null | undefined,
-    engine: "AudioClip" | "Kokoro" = "AudioClip"
+    engine: "AudioClip" = "AudioClip"
   ): void {
     if (!turnId || !audioBase64) return;
     this.turnClipCache.set(turnId, {
@@ -634,10 +661,9 @@ class VoiceAudioController {
     options?: {
       turnId?: string;
       isFacilitator?: boolean;
-      ttsEngine?: "system" | "kokoro";
+      ttsEngine?: "system";
       speechLocale?: string;
       ttsError?: string;
-      generatedByKokoro?: boolean;
       ttsMs?: number;
     }
   ): Promise<void> {
@@ -649,7 +675,7 @@ class VoiceAudioController {
         turnId,
         audioBase64,
         mimeType,
-        options?.generatedByKokoro ? "Kokoro" : "AudioClip"
+        "AudioClip"
       );
     }
 
@@ -658,22 +684,16 @@ class VoiceAudioController {
         ? {
             audioBase64,
             mimeType: mimeType || "audio/wav",
-            engine: options?.generatedByKokoro ? "Kokoro" as const : "AudioClip" as const,
+            engine: "AudioClip" as const,
           }
         : turnId
         ? this.turnClipCache.get(turnId)
         : undefined;
 
     if (!effectiveClip?.audioBase64) {
-      if (options?.ttsEngine === "kokoro" && options.speechLocale !== "hi-IN") {
-        await this.speakWithKokoro(text, residentId, moodLevel, onState, options);
-        return;
-      }
       this.speakBrowserFallback(text, residentId, onState, {
         ...options,
-        ttsError: options?.ttsEngine === "kokoro" && options.speechLocale === "hi-IN"
-          ? "Kokoro voice is not enabled for Hindi; using the selected system voice."
-          : options?.ttsError,
+        ttsError: options?.ttsError,
       });
       return;
     }
@@ -788,7 +808,7 @@ class VoiceAudioController {
     options?: {
       voiceStyleCue?: string;
       isFacilitator?: boolean;
-      ttsEngine?: "system" | "kokoro";
+      ttsEngine?: "system";
       speechLocale?: string;
     }
   ): Promise<void> {
@@ -806,7 +826,7 @@ class VoiceAudioController {
           isFacilitator: options?.isFacilitator,
           ttsEngine: options?.ttsEngine,
           speechLocale: options?.speechLocale,
-          generatedByKokoro: cached.engine === "Kokoro",
+
         }
       );
       return;
@@ -836,7 +856,7 @@ class VoiceAudioController {
     options?: {
       turnId?: string;
       isFacilitator?: boolean;
-      ttsEngine?: "system" | "kokoro";
+      ttsEngine?: "system";
       speechLocale?: string;
     }
   ): Promise<void> {
@@ -857,7 +877,7 @@ class VoiceAudioController {
           isFacilitator: options?.isFacilitator,
           ttsEngine: options?.ttsEngine,
           speechLocale: options?.speechLocale,
-          generatedByKokoro: clip.engine === "Kokoro",
+
         }
       );
       return;
@@ -874,87 +894,6 @@ class VoiceAudioController {
     );
   }
 
-  private async speakWithKokoro(
-    text: string,
-    residentId: ActiveResidentId,
-    moodLevel: MoodLevel,
-    onState: (state: PlaybackState) => void,
-    options: {
-      turnId?: string;
-      isFacilitator?: boolean;
-      ttsEngine?: "system" | "kokoro";
-      speechLocale?: string;
-      ttsError?: string;
-      generatedByKokoro?: boolean;
-    }
-  ): Promise<void> {
-    const cleanText = sanitizeVerbatimDialogue(text);
-    const playbackId = this.playbackId;
-    const ttsStartedAt = performance.now();
-    const duration = Math.max(2.5, Math.min(10, cleanText.split(/\s+/).length * 0.42));
-    onState({
-      isPlaying: true,
-      progress: 0,
-      currentTime: 0,
-      duration,
-      usingFallback: true,
-      activeTurnId: options.turnId ?? null,
-      ttsEngine: "Kokoro",
-      ttsError: null,
-    });
-
-    try {
-      if (!cleanText) throw new Error("No clean dialogue was available for local speech.");
-      if (!this.kokoroModelPromise) {
-        this.kokoroModelPromise = import("kokoro-js").then(({ KokoroTTS }) =>
-          KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
-            dtype: "q8",
-            device: "wasm",
-          })
-        );
-      }
-      const model = await this.kokoroModelPromise;
-      const generatedAudio = await model.generate(cleanText, {
-        voice: residentId === "arthur" ? "bm_george" : "bf_emma",
-      });
-      if (playbackId !== this.playbackId) return;
-      const audioBase64 = await blobToBase64(generatedAudio.toBlob());
-      if (playbackId !== this.playbackId) return;
-      const ttsMs = Math.round(performance.now() - ttsStartedAt);
-      onState({
-        isPlaying: true,
-        progress: 0,
-        currentTime: 0,
-        duration,
-        usingFallback: true,
-        activeTurnId: options.turnId ?? null,
-        ttsEngine: "Kokoro",
-        ttsError: null,
-        ttsMs,
-        ttsTurnId: options.turnId ?? null,
-      });
-      await this.playAudioBase64(
-        cleanText,
-        residentId,
-        moodLevel,
-        audioBase64,
-        "audio/wav",
-        onState,
-        { ...options, ttsEngine: "kokoro", generatedByKokoro: true, ttsMs }
-      );
-    } catch (error) {
-      if (playbackId !== this.playbackId) return;
-      this.kokoroModelPromise = null;
-      const ttsError = error instanceof Error
-        ? `Kokoro unavailable; using system voice. ${error.message}`
-        : "Kokoro unavailable; using system voice.";
-      this.speakBrowserFallback(text, residentId, onState, {
-        ...options,
-        ttsError,
-      });
-    }
-  }
-
   private async playObjectUrl(
     objectUrl: string,
     text: string,
@@ -965,7 +904,6 @@ class VoiceAudioController {
       isFacilitator?: boolean;
       ttsError?: string;
       speechLocale?: string;
-      generatedByKokoro?: boolean;
       ttsMs?: number;
     }
   ): Promise<void> {
@@ -987,7 +925,7 @@ class VoiceAudioController {
         duration: dur,
         usingFallback: false,
         activeTurnId: turnId,
-        ttsEngine: options?.generatedByKokoro ? "Kokoro" : "AudioClip",
+        ttsEngine: "AudioClip",
         ttsError: null,
         ttsMs: options?.ttsMs ?? 0,
         ttsTurnId: turnId,
@@ -1011,7 +949,7 @@ class VoiceAudioController {
         duration: dur,
         usingFallback: false,
         activeTurnId: null,
-        ttsEngine: options?.generatedByKokoro ? "Kokoro" : "AudioClip",
+        ttsEngine: "AudioClip",
         ttsError: null,
         ttsMs: options?.ttsMs ?? 0,
         ttsTurnId: turnId,
@@ -1035,7 +973,7 @@ class VoiceAudioController {
     }
   }
 
-  private speakBrowserFallback(
+  private async speakBrowserFallback(
     text: string,
     residentId: ActiveResidentId,
     onState: (state: PlaybackState) => void,
@@ -1048,6 +986,7 @@ class VoiceAudioController {
   ) {
     const turnId = options?.turnId ?? null;
     const estDuration = Math.max(2.5, Math.min(10, text.split(/\s+/).length * 0.42));
+    const gender = residentId === "arthur" && !options?.isFacilitator ? "male" : "female";
     if (typeof window === "undefined" || !("speechSynthesis" in window)) {
       onState({
         isPlaying: false,
@@ -1059,30 +998,27 @@ class VoiceAudioController {
         ttsEngine: "SpeechSynth",
         ttsError: options?.ttsError ?? "Speech synthesis is unavailable in this browser.",
         ttsTurnId: turnId,
+        voiceGender: gender,
+        voiceName: null,
       });
       return;
     }
 
     const playbackId = this.playbackId;
-    const utterance = new SpeechSynthesisUtterance(text);
+    const cleanText = sanitizeVerbatimDialogue(text);
+    const voices = await waitForVoices(window.speechSynthesis);
+    if (playbackId !== this.playbackId) return;
+    const preferred = selectBrowserVoice(voices, gender, options?.speechLocale ?? "en-AU");
+    if (!preferred || !cleanText) {
+      onState({ isPlaying: false, progress: 0, currentTime: 0, duration: estDuration, usingFallback: true, ttsEngine: "SpeechSynth", ttsError: "A matching browser voice is unavailable.", voiceGender: gender, voiceName: null, ttsTurnId: turnId });
+      return;
+    }
+    const utterance = new SpeechSynthesisUtterance(cleanText);
     utterance.lang = options?.speechLocale ?? "en-AU";
-    utterance.rate = options?.isFacilitator ? 0.94 : residentId === "arthur" ? 0.9 : 0.86;
-    utterance.pitch = options?.isFacilitator ? 0.98 : residentId === "arthur" ? 0.84 : 1.02;
+    utterance.rate = options?.isFacilitator ? 0.94 : residentId === "arthur" ? 0.94 : 0.92;
+    utterance.pitch = options?.isFacilitator ? 1.03 : residentId === "arthur" ? 0.92 : 1.03;
 
-    const voices = window.speechSynthesis.getVoices();
-    const requestedLocale = (options?.speechLocale ?? "en-AU").toLowerCase();
-    const localeVoices = voices.filter((voice) => {
-      const language = voice.lang.toLowerCase().replace(/_/g, "-");
-      return language === requestedLocale || language.startsWith(`${requestedLocale.split("-")[0]}-`);
-    });
-    const preferred = options?.isFacilitator
-      ? undefined
-      : localeVoices.find((voice) =>
-          residentId === "arthur"
-            ? /male|david|daniel|oliver|george/i.test(voice.name)
-            : /female|samantha|karen|victoria|kate|moira/i.test(voice.name)
-        ) ?? localeVoices[0];
-    if (preferred) utterance.voice = preferred;
+    utterance.voice = preferred;
 
     const startedAt = Date.now();
     const ttsStartedAt = performance.now();
@@ -1094,6 +1030,8 @@ class VoiceAudioController {
       usingFallback: true,
       activeTurnId: turnId,
       ttsEngine: "SpeechSynth",
+      voiceName: preferred.name,
+      voiceGender: gender,
       ttsError: options?.ttsError ?? null,
       ttsTurnId: turnId,
     });

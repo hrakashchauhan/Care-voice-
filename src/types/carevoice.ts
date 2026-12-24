@@ -2,7 +2,7 @@ export type ActiveResidentId = "margaret" | "arthur";
 export type ResidentId = ActiveResidentId | "lakshmi";
 export type StudentRole = "female" | "male" | "unspecified";
 export type SpeechLocale = "en-AU" | "en-IN" | "hi-IN";
-export type TtsEngine = "system" | "kokoro";
+export type TtsEngine = "system";
 export type MoodLevel = 1 | 2 | 3 | 4;
 export type ScreenId = "brief" | "roleplay" | "safety-pause" | "debrief" | "review";
 
@@ -102,6 +102,7 @@ export interface TurnPayload {
   mimeType?: string;
   fallbackText?: string;
   sttMs?: number;
+  speechMetrics?: { durationMs: number; wordCount: number; wordsPerMinute: number; interruptedResident: boolean };
 }
 
 export interface UsageMetrics {
@@ -141,11 +142,13 @@ export interface DiagnosticNetworkState {
 export interface DiagnosticAudioState {
   mic: "Ready" | "Blocked";
   stt: "WebSpeech" | "Audio" | "Text";
-  tts: "AudioClip" | "Kokoro" | "SpeechSynth" | "Idle";
+  tts: "AudioClip" | "SpeechSynth" | "Idle";
   audioContext: "running" | "suspended";
   ttsError?: string | null;
   ttsMs?: number;
   ttsTurnId?: string | null;
+  voiceName?: string | null;
+  voiceGender?: "female" | "male";
 }
 
 export interface RoleplayEvaluatorState {
@@ -178,6 +181,7 @@ export interface FeedbackPillar {
 }
 
 export interface DebriefReportData {
+  policyCitations?: PolicyCitation[];
   summary_headline: string;
   summary_overview: string;
   memorable_moment: {

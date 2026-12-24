@@ -6,6 +6,8 @@ import {
   isAccidentalShortTap,
   MIN_RECORDING_MS,
   pickSupportedRecorderMime,
+  sanitizeVerbatimDialogue,
+  selectBrowserVoice,
   smoothAmplitude,
   supportsSpeechRecognition,
 } from "./audio.ts";
@@ -67,5 +69,20 @@ describe("CareVoice audio engine helpers", () => {
 
     const smoothed = smoothAmplitude(0, 0.8, 0.25);
     assert.equal(Number(smoothed.toFixed(2)), 0.2);
+  });
+
+  it("keeps browser voices locked to the resident gender", () => {
+    const voices = [
+      { name: "Microsoft David", lang: "en-US" },
+      { name: "Microsoft Zira", lang: "en-US" },
+      { name: "Google UK English Male", lang: "en-GB" },
+      { name: "Google US English", lang: "en-US" },
+    ] as SpeechSynthesisVoice[];
+    assert.equal(selectBrowserVoice(voices, "female", "en-AU")?.name, "Microsoft Zira");
+    assert.equal(selectBrowserVoice(voices, "male", "en-AU")?.name, "Microsoft David");
+    assert.equal(selectBrowserVoice([voices[0]], "female", "en-AU"), null);
+    assert.equal(selectBrowserVoice([voices[1]], "male", "en-AU"), null);
+    assert.equal(selectBrowserVoice([voices[1]], "female", "hi-IN")?.name, "Microsoft Zira");
+    assert.equal(sanitizeVerbatimDialogue("[sighs] Margaret: Hello, dear. (softly)"), "Hello, dear.");
   });
 });

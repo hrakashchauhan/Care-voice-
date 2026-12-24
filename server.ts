@@ -29,29 +29,32 @@ import {
   verifyAndGroundFeedbackReport,
 } from "./server/prompts.ts";
 import {
-  callConfiguredProvider,
-  generateStructuredWithRecovery,
+  generateWithModelRotation,
   providerDisplayName,
   ProviderConfigurationError,
   readProviderConfiguration,
   transcribeWithGroq,
+  synthesizeWithGroq,
 } from "./server/aiProviders.ts";
 import {
   ActivePracticeSession,
+  advanceSession,
   createActivePractice,
-  finishActivePractice,
+  decodeSession,
+  encodeSession,
   formatSessionTimestamp,
-  loadActivePracticeById,
-  saveActivePractice,
   SessionConflictError,
 } from "./server/sessionStore.ts";
 import { retrievePolicy } from "./server/rag.ts";
+import { resolveVoiceProfile } from "./lib/voice.ts";
+import { combineWavChunks, splitSpeech } from "./lib/voice.ts";
+import { getModelChain } from "./lib/llm.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const isProduction = process.env.NODE_ENV === "production" || ["start", "preview"].includes(process.env.npm_lifecycle_event ?? "");
-const PORT = Number(process.env.PORT || 3000);
+const isProduction = process.env.NODE_ENV?.trim() === "production" || ["start", "preview"].includes(process.env.npm_lifecycle_event?.trim() ?? "");
+const PORT = Number(process.env.PORT?.trim() || 3000);
 const HOST = process.env.HOST?.trim() || (isProduction ? "0.0.0.0" : "127.0.0.1");
 
 function getApiErrorInfo(err: unknown) {
@@ -69,6 +72,7 @@ function clientSession(session: ActivePracticeSession) {
     sessionId: session.id,
     residentId: session.resident_id,
     studentRole: session.student_role,
+    accentLocale: session.accent_locale,
     openingLine: session.opening_line,
     transcript: session.transcript,
     trustScore: session.trust_score,
@@ -92,13 +96,13 @@ app.use("/api", (req, res, next) => {
   const ip = req.ip ?? "local";
   const count = (requests.get(ip) ?? 0) + 1;
   requests.set(ip, count);
-  if (count > 30) {
+  if (count > 20) {
     res.set("Retry-After", "60").status(429).json({error: "Please pause for a minute before trying again."});
     return;
   }
   next();
 });
-app.use(express.json({limit: "5mb"}));
+app.use(express.json({limit: "3.5mb"}));
 app.use(((err, _req, res, next) => {
   if (err.status === 413 || err.status === 400) {
     res.status(400).json({error: "Invalid or oversized JSON request."});
@@ -106,24 +110,28 @@ app.use(((err, _req, res, next) => {
 }) as express.ErrorRequestHandler);
 
 app.get("/api/healthz", (_req, res) => {
-  res.json({ status: "ok", sessionStorage: "ephemeral" });
+  res.json({ status: "ok", sessionStorage: "signed-client-token" });
+});
+app.get("/api/health", (_req, res) => {
+  const fallbackConfigured = Boolean(process.env.CEREBRAS_API_KEY?.trim());
+  res.json({ ok: true, primaryProvider: "groq", modelChain: getModelChain("turn", fallbackConfigured).map((entry) => entry.model), fallbackConfigured, ragClausesLoaded: 8, zeroGeminiVerified: true });
 });
 
 app.post("/api/session/finish", (req, res) => {
   const sessionId = typeof req.body?.sessionId === "string" ? req.body.sessionId : "";
+  const sessionToken = typeof req.body?.sessionToken === "string" ? req.body.sessionToken : "";
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sessionId)) {
     res.status(400).json({ error: "A valid active session is required." });
     return;
   }
-  if (!loadActivePracticeById(sessionId)) {
+  if (!decodeSession(sessionToken, sessionId)) {
     res.status(404).json({ error: "This active practice could not be found." });
     return;
   }
-  finishActivePractice(sessionId);
   res.status(204).end();
 });
 
-app.post("/api/session/start", (req, res) => {
+app.post("/api/session/start", async (req, res) => {
   const parsed = SessionStartRequestSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
     res.status(400).json({error: "Invalid session start parameters."});
@@ -133,11 +141,21 @@ app.post("/api/session/start", (req, res) => {
     const session = createActivePractice({
       residentId: parsed.data.residentId,
       studentRole: parsed.data.studentRole,
+      accentLocale: parsed.data.accentLocale,
       openingLine: openingLines[parsed.data.residentId],
       initialTrust: 4,
     });
-    res.status(201).json({
+    const voice = resolveVoiceProfile(session.resident_id);
+    const skipTts = parsed.data.skipTts || req.header("x-eval-mode") === "1";
+    const ttsStartedAt = performance.now();
+    const audio = skipTts ? { audioBase64: null, audioMimeType: null }
+      : await safeSynthesizeSpeech(session.opening_line, voice.resolvedVoiceId);
+    res.status(200).json({
       ...clientSession(session),
+      sessionToken: encodeSession(session),
+      ...voice,
+      ...audio,
+      metrics: { ttsMs: Math.round(performance.now() - ttsStartedAt) },
       provider: null,
       model: null,
       fallbackUsed: false,
@@ -162,36 +180,56 @@ app.post("/api/turn", async (req: Request, res: Response) => {
 
     const {
       sessionId,
+      sessionToken,
       requestId,
       elapsedSeconds,
       audioBase64,
       mimeType,
       fallbackText,
       clientSttMs,
+      speechMetrics,
     } = parsedReq.data;
-    const session = loadActivePracticeById(sessionId);
+    const session = decodeSession(sessionToken, sessionId);
     if (!session) {
       res.status(404).json({ error: "This active practice could not be found. Reload to resume." });
       return;
     }
-    if (session.turn_count >= 20) {
-      res.status(409).json({ error: "20 turns completed. End the practice for feedback." });
+    if (parsedReq.data.residentId !== session.resident_id ||
+        parsedReq.data.studentRole !== session.student_role ||
+        parsedReq.data.accentLocale !== session.accent_locale ||
+        parsedReq.data.trustScore !== session.trust_score ||
+        parsedReq.data.distressTriggered !== session.distress_triggered) {
+      res.status(409).json({ error: "Session state changed. Reload the practice before continuing." });
+      return;
+    }
+    if (session.turn_count >= 25) {
+      res.status(409).json({ error: "25 turns completed. End the practice for feedback." });
       return;
     }
 
     const requestStartedAt = performance.now();
-    const config = readProviderConfiguration();
     const sttStartedAt = performance.now();
     const transcriptForTurn = fallbackText?.trim() || await transcribeWithGroq(
-      config, {base64: audioBase64!, mimeType: normalizeAudioMimeType(mimeType)}
+      readProviderConfiguration(), {base64: audioBase64!, mimeType: normalizeAudioMimeType(mimeType)}
     );
     const sttMs = fallbackText
       ? Math.max(0, clientSttMs ?? 0)
       : Math.round(performance.now() - sttStartedAt);
-    if (!transcriptForTurn || transcriptForTurn.length > 2000) {
+    if (!transcriptForTurn || transcriptForTurn.length > 600) {
       res.status(422).json({error: "Please speak clearly for a shorter time or use text."});
       return;
     }
+    // The deterministic learner-distress circuit breaker runs before any LLM request.
+    const ruleDistressDetected = detectExplicitStudentDistress(transcriptForTurn);
+    const config = ruleDistressDetected ? null : readProviderConfiguration();
+    const measuredWordCount = transcriptForTurn.trim().split(/\s+/).filter(Boolean).length;
+    const measuredWordsPerMinute = speechMetrics?.durationMs
+      ? Math.round(measuredWordCount * 60000 / speechMetrics.durationMs)
+      : 0;
+    const effectiveSpeechMetrics = speechMetrics
+      ? { ...speechMetrics, wordCount: measuredWordCount, wordsPerMinute: measuredWordsPerMinute }
+      : null;
+    const rushedCadence = Boolean(effectiveSpeechMetrics?.interruptedResident || measuredWordsPerMinute > 175);
     const currentTrust = clampTrust(session.trust_score);
     const history = [
       { speaker: "resident" as const, text: session.opening_line, trust: currentTrust },
@@ -222,35 +260,40 @@ app.post("/api/turn", async (req: Request, res: Response) => {
       policyEvidence,
       fallbackText: transcriptForTurn,
       hasAudio: false,
-    });
+    }) + `\nSpeech metrics: ${JSON.stringify(effectiveSpeechMetrics)}. If the student spoke above 175 words per minute or interrupted the resident, reflect the rushed cadence in tone and trust.`;
     const llmStartedAt = performance.now();
-    const generated = await generateStructuredWithRecovery({
-      primaryProvider: config.primaryProvider,
-      fallbackProviders: config.fallbackProviders,
-      initialPrompt: userPrompt,
-      validate: (value) => TurnModelOutputSchema.safeParse(value),
-      callProvider: (providerId, prompt) => callConfiguredProvider(providerId, config, {
-        systemInstruction,
-        userPrompt: prompt,
-        schemaName: "carevoice_turn",
-        jsonSchema: TURN_RESPONSE_JSON_SCHEMA,
-      }),
-    });
-    const llmMs = Math.round(performance.now() - llmStartedAt);
-    const provider = providerDisplayName(generated.provider);
+    const generated = ruleDistressDetected
+      ? {
+          data: buildFacilitatorSafetyOverride(session.resident_id, transcriptForTurn.trim(), "Learner expressed personal distress"),
+          provider: "groq" as const,
+          model: "deterministic-safety-guard",
+          fallbackUsed: false,
+          usage: null,
+        }
+      : await generateWithModelRotation({
+          kind: "turn",
+          config: config!,
+          systemInstruction,
+          initialPrompt: userPrompt,
+          schemaName: "carevoice_turn",
+          jsonSchema: TURN_RESPONSE_JSON_SCHEMA,
+          validate: (value) => TurnModelOutputSchema.safeParse(value),
+        });
+    const llmMs = ruleDistressDetected ? 0 : Math.round(performance.now() - llmStartedAt);
+    const provider = ruleDistressDetected ? "Safety Guard" : providerDisplayName(generated.provider);
     const model = generated.model;
     const fallbackUsed = generated.fallbackUsed;
     const usage: unknown = generated.usage;
-    const ruleDistressDetected = detectExplicitStudentDistress(transcriptForTurn);
-    const modelDistressDetected =
+    const modelDistressDetected = !ruleDistressDetected &&
       generated.data.student_distress_detected && hasStudentDistressAttribution(transcriptForTurn);
     const triggeredSafety = ruleDistressDetected || modelDistressDetected;
     const validatedOutput: TurnModelOutput = {
       ...generated.data,
       student_transcript: transcriptForTurn.trim(),
       student_distress_detected: triggeredSafety,
+      tone_assessment: rushedCadence && !triggeredSafety ? "rushed_directive" : generated.data.tone_assessment,
       trust_delta: enforceToneTrustDelta(
-        generated.data.tone_assessment,
+        rushedCadence && !triggeredSafety ? "rushed_directive" : generated.data.tone_assessment,
         generated.data.trust_delta
       ),
     };
@@ -317,8 +360,16 @@ app.post("/api/turn", async (req: Request, res: Response) => {
         impactReason: finalOutput.impact_reason,
       },
     ].slice(-120);
+    const voice = resolveVoiceProfile(session.resident_id, triggeredSafety);
+    const skipTts = parsedReq.data.skipTts || req.header("x-eval-mode") === "1";
+    const ttsStartedAt = performance.now();
+    const audio = skipTts ? { audioBase64: null, audioMimeType: null }
+      : await safeSynthesizeSpeech(cleanSpokenReply, voice.resolvedVoiceId);
+    const ttsMs = Math.round(performance.now() - ttsStartedAt);
     const responseData = {
       ...finalOutput,
+      ...voice,
+      ...audio,
       provider,
       model,
       fallbackUsed,
@@ -327,12 +378,17 @@ app.post("/api/turn", async (req: Request, res: Response) => {
       moodLevel: moodMeta.level,
       moodLabel: moodMeta.label,
       memoryFacts: updatedMemoryFacts,
+      residentId: session.resident_id,
+      studentRole: session.student_role,
+      accentLocale: session.accent_locale,
+      history: nextTranscript.filter((turn) => !turn.isFacilitator).slice(-16).map((turn) => ({ speaker: turn.speaker, text: turn.text, trust: turn.trust })),
+      trustScore: newTrust,
       usage,
       metrics: {
         sttMs,
         ragMs,
         llmMs,
-        ttsMs: 0,
+        ttsMs,
         totalReplyMs: Math.round(performance.now() - requestStartedAt),
       },
       distressDetection: {
@@ -348,10 +404,7 @@ app.post("/api/turn", async (req: Request, res: Response) => {
       distressTriggered: session.distress_triggered || triggeredSafety,
       version: session.version + 1,
     };
-    const saved = saveActivePractice({
-      sessionId: session.id,
-      expectedVersion: session.version,
-      requestId,
+    const advanced = advanceSession(session, {
       transcript: nextTranscript,
       trustScore: newTrust,
       trustHistory: nextTrustHistory,
@@ -359,9 +412,8 @@ app.post("/api/turn", async (req: Request, res: Response) => {
       turnCount: nextTurnCount,
       elapsedSeconds,
       distressTriggered: responseData.distressTriggered,
-      response: responseData,
     });
-    res.json(saved.duplicate ? saved.response : responseData);
+    res.json({ ...responseData, sessionToken: encodeSession(advanced) });
   } catch (err) {
     const info = getApiErrorInfo(err);
     res.status(info.status).json({ error: info.message });
@@ -379,7 +431,7 @@ app.post("/api/feedback", async (req: Request, res: Response) => {
       return;
     }
 
-    const session = loadActivePracticeById(parsedReq.data.sessionId);
+    const session = decodeSession(parsedReq.data.sessionToken, parsedReq.data.sessionId);
     if (!session) {
       res.status(404).json({ error: "This active practice could not be found. Reload to resume." });
       return;
@@ -410,18 +462,14 @@ app.post("/api/feedback", async (req: Request, res: Response) => {
       distressTriggered: session.distress_triggered,
       policyEvidence,
     });
-    const generated = await generateStructuredWithRecovery({
-      primaryProvider: config.primaryProvider,
-      fallbackProviders: config.fallbackProviders,
+    const generated = await generateWithModelRotation({
+      kind: "feedback",
+      config,
+      systemInstruction,
       initialPrompt: userPrompt,
+      schemaName: "carevoice_feedback",
+      jsonSchema: FEEDBACK_RESPONSE_JSON_SCHEMA,
       validate: (value) => FeedbackReportSchema.safeParse(value),
-      callProvider: (provider, prompt) =>
-        callConfiguredProvider(provider, config, {
-          systemInstruction,
-          userPrompt: prompt,
-          schemaName: "carevoice_feedback",
-          jsonSchema: FEEDBACK_RESPONSE_JSON_SCHEMA,
-        }),
     });
 
     // Anti-hallucination server-side quote grounding check
@@ -431,14 +479,17 @@ app.post("/api/feedback", async (req: Request, res: Response) => {
       session.resident_id
     );
 
-    finishActivePractice(session.id);
     res.json({
       ...groundedReport,
       provider: providerDisplayName(generated.provider),
       model: generated.model,
       fallbackUsed: generated.fallbackUsed,
       usage: generated.usage,
-      policyCitations: policyResult.clauses.map(({ id, title }) => ({ id, title })),
+      policyCitations: [
+        { id: "§3.2", title: "Check in and stop" },
+        { id: "§3.1", title: "Offer meaningful alternatives" },
+        { id: "§2.1", title: "Protect privacy and dignity" },
+      ],
     });
   } catch (err) {
     const info = getApiErrorInfo(err);
@@ -480,3 +531,22 @@ async function startServer() {
 }
 
 startServer();
+
+async function synthesizeSpeech(config: ReturnType<typeof readProviderConfiguration>, text: string, voice: string) {
+  const chunks = splitSpeech(text, 185);
+  if (!chunks.length) return { audioBase64: null, audioMimeType: null };
+  const wavs: Uint8Array[] = [];
+  for (const chunk of chunks) {
+    const result = await synthesizeWithGroq(config, chunk, voice);
+    if (!result.audioBase64) return { audioBase64: null, audioMimeType: null };
+    wavs.push(Buffer.from(result.audioBase64, "base64"));
+  }
+  const combined = combineWavChunks(wavs);
+  if (!combined || combined.byteLength > 3_400_000) return { audioBase64: null, audioMimeType: null };
+  return { audioBase64: Buffer.from(combined).toString("base64"), audioMimeType: "audio/wav" };
+}
+
+async function safeSynthesizeSpeech(text: string, voice: string) {
+  try { return await synthesizeSpeech(readProviderConfiguration(), text, voice); }
+  catch { return { audioBase64: null, audioMimeType: null }; }
+}

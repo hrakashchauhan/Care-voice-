@@ -57,7 +57,7 @@ export function DiagnosticOverlay({
   return (
     <aside
       aria-label="Developer diagnostics"
-      className="fixed right-3 top-3 z-[100] w-[min(360px,calc(100vw-24px))] max-h-[calc(100dvh-24px)] overflow-auto rounded-2xl border border-white/20 bg-slate-950/95 p-3 font-mono text-[11px] leading-4 text-slate-100 shadow-2xl backdrop-blur-md"
+      className="fixed right-3 top-3 z-[100] w-[min(320px,calc(100vw-24px))] max-h-[calc(100dvh-24px)] overflow-auto rounded-2xl border border-white/20 bg-slate-950/95 p-3 font-mono text-[11px] leading-4 text-slate-100 shadow-2xl backdrop-blur-md"
     >
       <header className="mb-2 flex items-center justify-between gap-2 border-b border-white/15 pb-2">
         <strong className="text-xs tracking-wide text-emerald-300">Developer diagnostics</strong>
@@ -75,6 +75,8 @@ export function DiagnosticOverlay({
         <dd>Mic: {audio.mic} · STT: {audio.stt}</dd>
         <dt className="text-slate-400">Playback</dt>
         <dd>TTS: {audio.tts} · Context: {audio.audioContext}</dd>
+        <dt className="text-slate-400">Voice</dt>
+        <dd>{audio.voiceName ?? "—"} · {audio.voiceGender ?? "—"}</dd>
         <dt className="text-slate-400">Simulation</dt>
         <dd>Turn {turn} · Trust {trust}/10 · {mood}</dd>
         <dt className="text-slate-400">Safety / memory</dt>

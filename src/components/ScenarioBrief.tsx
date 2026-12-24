@@ -279,7 +279,6 @@ export function ScenarioBrief({
                   className="min-h-10 rounded-lg border border-outline bg-surface-container px-3 text-on-surface"
                 >
                   <option value="system">System voice</option>
-                  <option value="kokoro">Kokoro · download on first use</option>
                 </select>
               </label>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-[14px] bg-surface-recessed border border-outline">

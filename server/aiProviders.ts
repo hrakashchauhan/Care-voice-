@@ -3,8 +3,9 @@ import {
   RawUsageLike,
   UsageMetrics,
 } from "./prompts.ts";
+import { getModelChain, type ModelSpec } from "../lib/llm.ts";
 
-export type AIProvider = "gemini" | "groq" | "cerebras";
+export type AIProvider = "groq" | "cerebras";
 
 export const GROQ_DEFAULT_TURN_MODEL = "openai/gpt-oss-120b";
 export const GROQ_DEFAULT_STT_MODEL = "whisper-large-v3-turbo";
@@ -12,15 +13,12 @@ export const MAX_DIALOGUE_ATTEMPTS = 2;
 export const MAX_PROVIDER_CALLS_PER_GENERATION = 3;
 const GROQ_API_BASE_URL = "https://api.groq.com/openai/v1";
 const CEREBRAS_API_BASE_URL = "https://api.cerebras.ai/v1";
-const GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models";
 
 export interface ProviderConfiguration {
   primaryProvider: AIProvider;
   fallbackProviders: AIProvider[];
-  geminiApiKey: string | null;
   groqApiKey: string | null;
   cerebrasApiKey: string | null;
-  geminiTurnModel: string;
   groqTurnModel: string;
   cerebrasTurnModel: string;
   groqSttModel: string;
@@ -84,36 +82,19 @@ export class StructuredOutputError extends Error {
 export function readProviderConfiguration(
   env: Record<string, string | undefined> = process.env
 ): ProviderConfiguration {
-  const geminiApiKey = env.GEMINI_API_KEY?.trim() || null;
   const groqApiKey = env.GROQ_API_KEY?.trim() || null;
   const cerebrasApiKey = env.CEREBRAS_API_KEY?.trim() || null;
-  const availableProviders = ([
-    ["gemini", geminiApiKey],
-    ["groq", groqApiKey],
-    ["cerebras", cerebrasApiKey],
-  ] as const).filter((entry): entry is readonly [AIProvider, string] => Boolean(entry[1]));
-  const requestedPrimary = env.PRIMARY_PROVIDER?.trim().toLowerCase();
-  if (requestedPrimary && !["gemini", "groq", "cerebras"].includes(requestedPrimary)) {
-    throw new ProviderConfigurationError("PRIMARY_PROVIDER must be gemini, groq, or cerebras.");
+  if (!groqApiKey) {
+    throw new ProviderConfigurationError("Configure a free-tier GROQ_API_KEY to enable hosted dialogue.");
   }
-  if (requestedPrimary && !availableProviders.some(([provider]) => provider === requestedPrimary)) {
-    throw new ProviderConfigurationError(`${requestedPrimary.toUpperCase()}_API_KEY is required for PRIMARY_PROVIDER=${requestedPrimary}.`);
-  }
-  if (availableProviders.length === 0) {
-    throw new ProviderConfigurationError("Configure an optional free-tier GEMINI_API_KEY, GROQ_API_KEY, or CEREBRAS_API_KEY to enable hosted dialogue.");
-  }
-  const primaryProvider = (requestedPrimary || availableProviders[0][0]) as AIProvider;
-  const fallbackProviders = availableProviders
-    .map(([provider]) => provider)
-    .filter((provider) => provider !== primaryProvider);
+  const primaryProvider: AIProvider = "groq";
+  const fallbackProviders: AIProvider[] = cerebrasApiKey ? ["cerebras"] : [];
 
   return {
     primaryProvider,
     fallbackProviders,
-    geminiApiKey,
     groqApiKey,
     cerebrasApiKey,
-    geminiTurnModel: env.GEMINI_TURN_MODEL?.trim() || "gemini-3.5-flash-lite",
     groqTurnModel: env.GROQ_TURN_MODEL?.trim() || GROQ_DEFAULT_TURN_MODEL,
     cerebrasTurnModel: env.CEREBRAS_TURN_MODEL?.trim() || "gpt-oss-120b",
     groqSttModel: env.GROQ_STT_MODEL?.trim() || GROQ_DEFAULT_STT_MODEL,
@@ -144,6 +125,7 @@ function parseValidatedOutput<T>(
   try {
     const cleaned = outputText
       .trim()
+      .replace(/<think>[\s\S]*?<\/think>/gi, "")
       .replace(/^```json\s*/i, "")
       .replace(/^```\s*/i, "")
       .replace(/\s*```$/i, "")
@@ -208,6 +190,50 @@ export async function generateStructuredWithRecovery<T>(params: {
   throw new StructuredOutputError();
 }
 
+export async function generateWithModelRotation<T>(params: {
+  kind: "turn" | "feedback";
+  config: ProviderConfiguration;
+  systemInstruction: string;
+  initialPrompt: string;
+  schemaName: string;
+  jsonSchema: unknown;
+  validate: (value: unknown) => { success: true; data: T } | { success: false };
+}): Promise<ProviderCallResult & { data: T; fallbackUsed: boolean }> {
+  const chain: ModelSpec[] = getModelChain(params.kind, Boolean(params.config.cerebrasApiKey));
+  let lastError: unknown;
+  let strictRetryUsed = false;
+  for (const [index, spec] of chain.entries()) {
+    const attempts = strictRetryUsed ? 1 : 2;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      const prompt = attempt === 0 ? params.initialPrompt
+        : `${params.initialPrompt}\n\nYour previous response was invalid. Return one strict JSON object matching the schema, with no other text.`;
+      let result: ProviderCallResult;
+      try {
+        result = await callConfiguredProvider(spec.provider, params.config, {
+          systemInstruction: params.systemInstruction,
+          userPrompt: prompt,
+          schemaName: params.schemaName,
+          jsonSchema: params.jsonSchema,
+        }, spec.model);
+      } catch (error) {
+        if (!isFailoverStatus(error)) throw error;
+        lastError = error;
+        break;
+      }
+      const data = parseValidatedOutput(result.outputText, params.validate);
+      if (data !== null) return { ...result, data, fallbackUsed: index > 0 };
+      if (attempt === 0 && !strictRetryUsed) {
+        strictRetryUsed = true;
+        continue;
+      }
+      lastError = new StructuredOutputError();
+      break;
+    }
+  }
+  if (lastError instanceof Error) throw lastError;
+  throw new StructuredOutputError();
+}
+
 function providerErrorFromResponse(
   provider: AIProvider,
   status: number,
@@ -239,57 +265,20 @@ export function toStrictGroqSchema(value: unknown): unknown {
   return output;
 }
 
-export function toGeminiSchema(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(toGeminiSchema);
-  if (!value || typeof value !== "object") return value;
-  const input = value as Record<string, unknown>;
-  const output: Record<string, unknown> = {};
-  for (const [key, child] of Object.entries(input)) {
-    if (key === "type" && typeof child === "string") {
-      output[key] = child.toUpperCase();
-    } else {
-      output[key] = toGeminiSchema(child);
-    }
-  }
-  return output;
-}
-
 export async function callConfiguredProvider(
   provider: AIProvider,
   config: ProviderConfiguration,
-  request: StructuredProviderRequest
+  request: StructuredProviderRequest,
+  modelOverride?: string
 ): Promise<ProviderCallResult> {
-  const key = provider === "gemini"
-    ? config.geminiApiKey
-    : provider === "groq"
-      ? config.groqApiKey
-      : config.cerebrasApiKey;
-  const model = provider === "gemini"
-    ? config.geminiTurnModel
-    : provider === "groq"
-      ? config.groqTurnModel
-      : config.cerebrasTurnModel;
+  const key = provider === "groq" ? config.groqApiKey : config.cerebrasApiKey;
+  const model = modelOverride ?? (provider === "groq" ? config.groqTurnModel : config.cerebrasTurnModel);
   if (!key) throw new ProviderConfigurationError("Missing provider credentials.");
   let response: Response;
   try {
-    const isGemini = provider === "gemini";
-    const base = provider === "gemini"
-      ? `${GEMINI_API_BASE_URL}/${encodeURIComponent(model)}:generateContent`
-      : `${provider === "groq" ? GROQ_API_BASE_URL : CEREBRAS_API_BASE_URL}/chat/completions`;
-    const headers: Record<string, string> = isGemini
-      ? { "x-goog-api-key": key, "Content-Type": "application/json" }
-      : { Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
-    const body = isGemini
-      ? {
-          systemInstruction: { parts: [{ text: request.systemInstruction }] },
-          contents: [{ role: "user", parts: [{ text: request.userPrompt }] }],
-          generationConfig: {
-            responseMimeType: "application/json",
-            responseSchema: toGeminiSchema(request.jsonSchema),
-            temperature: 0.6,
-          },
-        }
-      : {
+    const base = `${provider === "groq" ? GROQ_API_BASE_URL : CEREBRAS_API_BASE_URL}/chat/completions`;
+    const headers: Record<string, string> = { Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
+    const body = {
           model,
           messages: [
             { role: "system", content: request.systemInstruction },
@@ -305,9 +294,11 @@ export async function callConfiguredProvider(
           },
           ...(provider === "cerebras"
             ? { max_tokens: 1400 }
-            : { max_completion_tokens: 1400, reasoning_effort: "low" }),
+            : model.startsWith("openai/gpt-oss")
+              ? { max_completion_tokens: 1400, reasoning_effort: "low" }
+              : { max_completion_tokens: 1400 }),
           temperature: 0.6,
-        };
+      };
     response = await fetch(base, {
       method: "POST",
       signal: AbortSignal.timeout(25000),
@@ -333,9 +324,7 @@ export async function callConfiguredProvider(
     | null;
   if (!response.ok) throw providerErrorFromResponse(provider, response.status, payload);
 
-  const outputText = provider === "gemini"
-    ? payload?.candidates?.[0]?.content?.parts?.find((part) => typeof part.text === "string")?.text as string | undefined ?? ""
-    : typeof payload?.choices?.[0]?.message?.content === "string"
+  const outputText = typeof payload?.choices?.[0]?.message?.content === "string"
       ? payload.choices[0].message.content
       : "";
   const usage = payload?.usage;
@@ -401,6 +390,30 @@ export async function transcribeWithGroq(
   return payload.text.trim();
 }
 
+export async function synthesizeWithGroq(
+  config: ProviderConfiguration,
+  text: string,
+  voice: string
+): Promise<{ audioBase64: string | null; audioMimeType: string | null }> {
+  if (!config.groqApiKey || !text.trim() || text.length > 185) {
+    return { audioBase64: null, audioMimeType: null };
+  }
+  try {
+    const response = await fetch(`${GROQ_API_BASE_URL}/audio/speech`, {
+      method: "POST",
+      signal: AbortSignal.timeout(20000),
+      headers: { Authorization: `Bearer ${config.groqApiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "canopylabs/orpheus-v1-english", input: text, voice, response_format: "wav" }),
+    });
+    if (!response.ok) return { audioBase64: null, audioMimeType: null };
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length > 3_400_000) return { audioBase64: null, audioMimeType: null };
+    return { audioBase64: bytes.toString("base64"), audioMimeType: "audio/wav" };
+  } catch {
+    return { audioBase64: null, audioMimeType: null };
+  }
+}
+
 export function providerDisplayName(provider: AIProvider): string {
-  return provider === "gemini" ? "Gemini" : provider === "cerebras" ? "Cerebras" : "Groq";
+  return provider === "cerebras" ? "Cerebras" : "Groq";
 }

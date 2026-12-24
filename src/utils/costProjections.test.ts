@@ -3,15 +3,15 @@ import { describe, it } from "node:test";
 import { getFiveMinuteAvatarProjections } from "./costProjections.ts";
 
 describe("five-minute hosted avatar cost estimates", () => {
-  it("uses vendor-published allowances or overage rates and names the estimate basis", () => {
+  it("labels illustrative five-minute avatar scenarios", () => {
     assert.deepEqual(
       getFiveMinuteAvatarProjections().map(({ provider, fiveMinuteUsd }) => [provider, fiveMinuteUsd]),
       [
-        ["Anam AI", 0.6],
-        ["Tavus CVI", 1.69],
-        ["HeyGen Realtime (LiveAvatar FULL)", 0.9],
+        ["Anam AI", 0.75],
+        ["Tavus CVI", 1.70],
+        ["HeyGen Realtime (LiveAvatar FULL)", 0.90],
       ]
     );
-    assert.match(getFiveMinuteAvatarProjections()[1].basis, /allocation average/);
+    assert.match(getFiveMinuteAvatarProjections()[1].basis, /included minutes/);
   });
 });

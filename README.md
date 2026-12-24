@@ -1,28 +1,32 @@
 # CareVoice — Speaking with Margaret
 
-CareVoice is a fictional, trainer-supervised aged-care communication simulation. It helps learners practice consent, dignity, and calm communication with Margaret. It is a prototype—not clinical advice, a competency assessment, or a substitute for educator supervision.
+**Live HTTPS URL:** Pending Vercel deployment and production verification.
+**Training data:** Fictional Training Simulation • No Real Data
 
-## Reviewer quick start
-
-```powershell
-npm install
-npm run dev
-```
-
-Open [http://localhost:3000](http://localhost:3000). The app starts without an account, database, or provider key. Every new practice starts at `00:00`, with an empty transcript and trust `4/10` (`L2 Hesitant`). The notice is **Fictional Training Simulation • No Real Data**. Session state is process-local and disappears when the server restarts or the practice ends.
-
-Text and voice generation require an eligible provider key for one of the optional free-tier providers. Configure keys only on the server using the instructions in [SETUP.md](./SETUP.md). Free-tier quotas, model access, and provider terms can change; the app never falls back to a paid service. Browser speech and optional local Kokoro playback are available as voice-output paths.
+CareVoice is a zero-login aged-care communication practice prototype. Students can speak or type with Margaret, an 82-year-old fictional resident with mild memory loss who is reluctant to shower. The simulation adapts to communication, consent, and dignity, pauses for genuine student distress, and ends with grounded feedback.
 
 ## Architecture
 
-- **Client:** React, TypeScript, Vite, and Tailwind. Five state-driven views cover the brief, live studio, safety pause, debrief, and conversation review.
-- **API:** Express with Zod-validated `/api/session/start`, `/api/turn`, and `/api/feedback` routes. Unknown `/api/*` routes return JSON 404s rather than the SPA.
-- **Turn model:** One structured inference per turn returns the reply, tone assessment, trust delta, memory facts, and student-distress assessment. The server retrieves fictional policy clauses locally with BM25 and applies a deterministic student-only safety check.
-- **Providers:** Server-only `GEMINI_API_KEY`, `GROQ_API_KEY`, and `CEREBRAS_API_KEY`; bounded recovery and failover on eligible upstream failures. Session start is deterministic and makes no model call.
-- **Voice:** Browser speech recognition with selected accent locale, optional Groq transcription for recorded audio, optional q8 Kokoro ONNX in-browser speech, and Web Speech synthesis fallback. `AvatarTransport` isolates the current local audio-reactive stage from a future avatar transport.
-- **Data:** No authentication, database, or cross-session persistence. Do not enter real student or resident information.
+```text
+Mic -> browser STT / Groq Whisper fallback -> Express API
+  -> Groq model rotation + local policy RAG + student-only safety guard
+  -> Orpheus gender-locked TTS / browser voice fallback -> caption
+  -> AvatarTransport seam (future WebRTC lip-sync renderer)
+```
 
-## Verify locally
+- React, TypeScript, Vite, and Express; five connected views; responsive layouts.
+- `/api/session/start`, `/api/turn`, `/api/feedback`, and `/api/health` use Zod validation. HMAC-signed client tokens carry bounded session state across serverless invocations; no database or process-local session dependency.
+- Groq is primary; Groq rotates three model buckets on eligible quota/server failures, with optional Cerebras failover. Keys stay server-side. Local policy clauses are bundled in TypeScript and ranked with BM25.
+- Margaret uses Orpheus `hannah`/`diana` and female browser voices; Arthur uses `daniel`/`troy` and male browser voices; the facilitator uses `autumn`. TTS is capped at 185 characters per request and evals set `skipTts`.
+- No real student or resident data is used or needed.
+
+## Three-step local setup
+
+1. Run `npm install`, then copy `.env.example` to `.env`.
+2. Add `GROQ_API_KEY` and a private `SESSION_SIGNING_SECRET` of at least 32 bytes. `CEREBRAS_API_KEY` is optional. Check Groq model access and accept Orpheus terms in the Groq console before using server TTS. Keep `.env` untracked.
+3. Run `npm run dev` and open `http://localhost:3000`.
+
+## Verification
 
 ```powershell
 npm run lint
@@ -30,20 +34,15 @@ npm test
 npm run build
 npm run test:qa
 npm run test:browser
-python eval/eval_suite.py --validate-only
+python eval/eval_suite.py --mode smoke
 ```
 
-Browser QA requires Chrome. The browser flow checks the desktop microphone dock at `1366x768`, the mobile transcript sheet at `390x844`, the five views, zero state, and console errors. `test:qa` and `test:browser` build the production server first; run `npm run build` before them.
+The quota-safe smoke suite sends fictional inputs with `skipTts: true` and spaces inference requests by 6.5 seconds. `eval/results.csv` and `eval/WEEKLY_FOUNDER_REPORT.md` record category scores and measured API latency without saving prompts or responses. The 24 December 2026 final local live smoke run passed **9/9 functional gates**: 17 correct, 3 slow, 0 wrong, and 0 unnatural across 20 checks; API P50 was **1,737 ms** and P95 **3,595 ms**.
 
-The 30-case Python evaluation contains 34 fictional dialogue turns plus one live debrief-quote grounding check. Start `npm run dev` in one terminal, then run `python eval/eval_suite.py` in another. It spaces inference calls by 4.5 seconds, classifies responses over 2500 ms as `slow`, and requires at least one configured inference provider. It uses free-tier quota and records metadata/latency only—not prompt or response text. See [the generated evaluation report](./eval/WEEKLY_FOUNDER_REPORT.md) and [one-page founder note](./docs/ONE_PAGE_NOTE.md).
+## Deployment and limitations
 
-## Honest limits
+Vercel uses the Vite build and Express serverless entry in `server.ts`; production needs `GROQ_API_KEY`, `SESSION_SIGNING_SECRET`, and `PRIMARY_PROVIDER=groq`. `CEREBRAS_API_KEY` is optional. Set all values in Vercel Project Settings, not in source. The live URL remains pending authenticated deployment.
 
-- No live provider call, quota, failover, or generated feedback is claimed as verified by local unit/UI tests.
-- Browser recognition and voices vary by browser, operating system, and locale. The Kokoro model is optional and downloads model assets at runtime.
-- BM25 retrieval is a small fictional policy aid, not a complete policy source or clinical knowledge base.
-- Distress detection and the coaching rubric are not clinically validated. Stop and involve a trainer if a learner is distressed.
-- Avatar vendor figures in the Inspector are illustrative plan math—not quotes—and exclude inference and transcription. The current `AvatarTransport` is a seam, not a WebRTC integration.
-- No job description or internship evaluation rubric was supplied; assignment alignment remains unverified.
+Browser STT accents and prosody vary by device. This is turn-based, not full-duplex barge-in. Free-tier capacity, provider logging/retention, and model access can change; use fictional data only. Educator field testing and clinical review have not been completed. The simulator is not clinical advice or a validated competency assessment.
 
-See [the baseline research scout](./docs/RESEARCH_SCOUT.md) for external-source caveats and [the demo script](./DEMO_SCRIPT.md) for a fictional walkthrough.
+See [the one-page founder note](./docs/ONE_PAGE_NOTE.md), [submission email](./docs/SUBMISSION_EMAIL.md), [step-by-step GitHub and Vercel deployment guide](./docs/VERCEL_DEPLOYMENT_GUIDE.md), [setup](./SETUP.md), and [demo script](./DEMO_SCRIPT.md).

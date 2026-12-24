@@ -4,7 +4,7 @@ import { withServer } from "./qa-server.ts";
 
 await withServer(async (base) => {
   const browser = await chromium.launch({
-    channel: process.env.CHROME_CHANNEL || "chrome",
+    channel: process.env.CHROME_CHANNEL?.trim() || "chrome",
     headless: true,
   });
   try {
@@ -26,6 +26,9 @@ await withServer(async (base) => {
       page.on("console", (message) => {
         if (message.type() === "error") errors.push(message.text());
       });
+      await page.route("**/api/**", (route) => route.continue({
+        headers: { ...route.request().headers(), "x-eval-mode": "1" },
+      }));
       try {
         await page.goto(base);
         await page.getByRole("heading", { name: /Good care begins/i }).waitFor();
@@ -51,8 +54,24 @@ await withServer(async (base) => {
         await page.getByRole("dialog").waitFor();
         await page.keyboard.press("Escape");
 
+        await page.getByRole("button", { name: /Change resident/i }).click();
+        await page.getByRole("button", { name: "Practice with Arthur" }).click();
+        await page.getByRole("heading", { name: "Speaking with Arthur" }).waitFor();
         await page.getByRole("button", { name: /Start Voice Conversation/i }).first().click();
         await page.getByRole("button", { name: /Open Safety Pause/i }).waitFor();
+        await page.keyboard.press("Control+Shift+d");
+        await page.waitForFunction(() => [...document.querySelectorAll('aside[aria-label="Developer diagnostics"] dt')].find((item) => item.textContent === "Voice")?.nextElementSibling?.textContent?.includes("male"), null, { timeout: 3000 });
+        await page.keyboard.press("Control+Shift+d");
+        await page.getByRole("button", { name: "Return to scenario brief" }).click();
+        await page.getByRole("button", { name: /Change resident/i }).click();
+        await page.getByRole("button", { name: "Practice with Margaret" }).click();
+        await page.getByRole("heading", { name: "Speaking with Margaret" }).waitFor();
+
+        await page.getByRole("button", { name: /Start Voice Conversation/i }).first().click();
+        await page.getByRole("button", { name: /Open Safety Pause/i }).waitFor();
+        await page.keyboard.press("Control+Shift+d");
+        await page.waitForFunction(() => [...document.querySelectorAll('aside[aria-label="Developer diagnostics"] dt')].find((item) => item.textContent === "Voice")?.nextElementSibling?.textContent?.includes("female"), null, { timeout: 3000 });
+        await page.keyboard.press("Control+Shift+d");
         assert.match(await page.locator("body").innerText(), /00:00/);
         assert.match(await page.locator("body").innerText(), /Hesitant \(4\/10\)/);
 

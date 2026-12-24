@@ -6,10 +6,11 @@ interface SystemArchitectureModalProps {
 }
 
 const layers = [
-  ["Browser UI", "React stage, Web Speech en-AU/en-IN/hi-IN, optional local Kokoro ONNX, and a static-avatar transport seam."],
+  ["Browser UI", "React stage, Web Speech en-AU/en-IN/hi-IN, and a static-avatar transport seam."],
   ["Ephemeral session API", "Node/Express holds fictional practice state in process memory only; there is no login, database, or cross-device resume."],
   ["Policy retrieval", "A small local BM25 corpus retrieves fictional policy clauses without an external vector store or extra model call."],
-  ["Dialogue and debrief", "One Zod-validated JSON generation per turn; server-only Gemini key with bounded Groq/Cerebras failover. Feedback is transcript- and clause-grounded."],
+  ["Dialogue and debrief", "One Zod-validated JSON generation per turn; server-only Groq with optional Cerebras fallback. Feedback is transcript- and clause-grounded."],
+  ["Avatar upgrade", "The local AvatarTransport interface can later connect a Pipecat or LiveKit pipeline to an Anam WebRTC avatar."],
   ["Privacy boundary", "API keys stay in server process.env. Use fictional dialogue only; active sessions expire and are discarded."],
 ];
 

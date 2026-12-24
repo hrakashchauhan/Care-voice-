@@ -2,13 +2,13 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   generateStructuredWithRecovery,
+  generateWithModelRotation,
   MAX_DIALOGUE_ATTEMPTS,
   ProviderConfigurationError,
   ProviderFailoverError,
   ProviderRequestError,
   readProviderConfiguration,
   StructuredOutputError,
-  toGeminiSchema,
   toStrictGroqSchema,
 } from "./aiProviders.ts";
 
@@ -27,25 +27,23 @@ const validate = (value: unknown) =>
 describe("CareVoice provider configuration and recovery", () => {
   it("defaults to the first configured free provider and orders keyed fallbacks", () => {
     const config = readProviderConfiguration({
-      GEMINI_API_KEY: "server-key",
       GROQ_API_KEY: "fallback-key",
       CEREBRAS_API_KEY: "second-fallback",
     });
-    assert.equal(config.primaryProvider, "gemini");
-    assert.deepEqual(config.fallbackProviders, ["groq", "cerebras"]);
-    assert.equal(config.geminiTurnModel, "gemini-3.5-flash-lite");
+    assert.equal(config.primaryProvider, "groq");
+    assert.deepEqual(config.fallbackProviders, ["cerebras"]);
     assert.equal(config.groqTurnModel, "openai/gpt-oss-120b");
     assert.equal(config.cerebrasTurnModel, "gpt-oss-120b");
   });
 
-  it("rejects missing primary credentials and unsupported provider names", () => {
+  it("rejects missing primary credentials", () => {
     assert.throws(
       () => readProviderConfiguration({}),
       ProviderConfigurationError
     );
     assert.throws(
-      () => readProviderConfiguration({ PRIMARY_PROVIDER: "other" }),
-      /PRIMARY_PROVIDER must be gemini, groq, or cerebras/
+      () => readProviderConfiguration({ CEREBRAS_API_KEY: "fallback-only" }),
+      ProviderConfigurationError
     );
     assert.equal(
       readProviderConfiguration({
@@ -91,36 +89,17 @@ describe("CareVoice provider configuration and recovery", () => {
     );
   });
 
-  it("converts JSON schema types to Gemini's uppercase names", () => {
-    assert.deepEqual(toGeminiSchema({
-      type: "object",
-      properties: {
-        facts: { type: "array", items: { type: "object", properties: { text: { type: "string" } } } },
-      },
-    }), {
-      type: "OBJECT",
-      properties: {
-        facts: {
-          type: "ARRAY",
-          items: {
-            type: "OBJECT",
-            properties: { text: { type: "STRING" } },
-          },
-        },
-      },
-    });
-  });
 
   it("uses a free alternate provider after a 429", async () => {
     const calls: string[] = [];
     const result = await generateStructuredWithRecovery<{ answer: string }>({
-      primaryProvider: "gemini",
+      primaryProvider: "groq",
       fallbackProviders: ["groq", "cerebras"],
       initialPrompt: "initial",
       validate,
       callProvider: async (provider, prompt) => {
         calls.push(`${provider}:${prompt}`);
-        if (provider === "gemini") throw new ProviderRequestError("gemini", 429, "quota");
+        if (provider === "groq") throw new ProviderRequestError("groq", 429, "quota");
         return {
           outputText: validOutput,
           provider,
@@ -129,7 +108,7 @@ describe("CareVoice provider configuration and recovery", () => {
         };
       },
     });
-    assert.deepEqual(calls, ["gemini:initial", "groq:initial"]);
+    assert.deepEqual(calls, ["groq:initial", "cerebras:initial"]);
     assert.equal(result.data.answer, "ok");
     assert.equal(result.fallbackUsed, true);
     assert.equal(calls.length, 2);
@@ -138,7 +117,7 @@ describe("CareVoice provider configuration and recovery", () => {
   it("retries malformed primary output once with a schema correction", async () => {
     const calls: string[] = [];
     const result = await generateStructuredWithRecovery<{ answer: string }>({
-      primaryProvider: "gemini",
+      primaryProvider: "groq",
       fallbackProviders: ["groq"],
       initialPrompt: "initial",
       validate,
@@ -157,7 +136,7 @@ describe("CareVoice provider configuration and recovery", () => {
     const calls: string[] = [];
     await assert.rejects(
       generateStructuredWithRecovery({
-        primaryProvider: "gemini",
+        primaryProvider: "groq",
         fallbackProviders: ["groq"],
         initialPrompt: "initial",
         validate,
@@ -174,8 +153,8 @@ describe("CareVoice provider configuration and recovery", () => {
       StructuredOutputError
     );
     assert.deepEqual(calls, [
-      "gemini:initial",
-      "gemini:initial\n\nYour previous response did not match the required JSON schema. Return one corrected JSON object only.",
+      "groq:initial",
+      "groq:initial\n\nYour previous response did not match the required JSON schema. Return one corrected JSON object only.",
     ]);
   });
 
@@ -183,7 +162,7 @@ describe("CareVoice provider configuration and recovery", () => {
     const calls: string[] = [];
     await assert.rejects(
       generateStructuredWithRecovery({
-        primaryProvider: "gemini",
+        primaryProvider: "groq",
         fallbackProviders: ["groq"],
         initialPrompt: "initial",
         validate,
@@ -194,13 +173,13 @@ describe("CareVoice provider configuration and recovery", () => {
       }),
       /invalid key/
     );
-    assert.deepEqual(calls, ["gemini"]);
+    assert.deepEqual(calls, ["groq"]);
   });
 
   it("tries the next fallback after a fallback provider also returns 429", async () => {
     const calls: string[] = [];
     const result = await generateStructuredWithRecovery<{ answer: string }>({
-      primaryProvider: "gemini",
+      primaryProvider: "groq",
       fallbackProviders: ["groq", "cerebras"],
       initialPrompt: "initial",
       validate,
@@ -210,7 +189,7 @@ describe("CareVoice provider configuration and recovery", () => {
         return { outputText: validOutput, provider, model: "test-model", usage };
       },
     });
-    assert.deepEqual(calls, ["gemini", "groq", "cerebras"]);
+    assert.deepEqual(calls, ["groq", "cerebras"]);
     assert.equal(result.provider, "cerebras");
     assert.equal(result.fallbackUsed, true);
   });
@@ -218,7 +197,7 @@ describe("CareVoice provider configuration and recovery", () => {
   it("reports both provider failures without exposing credentials", async () => {
     await assert.rejects(
       generateStructuredWithRecovery({
-        primaryProvider: "gemini",
+        primaryProvider: "groq",
         fallbackProviders: ["groq"],
         initialPrompt: "initial",
         validate,
@@ -228,5 +207,34 @@ describe("CareVoice provider configuration and recovery", () => {
       }),
       ProviderFailoverError
     );
+  });
+
+  it("rotates Groq model buckets on 429 without consuming the JSON retry", async () => {
+    const originalFetch = globalThis.fetch;
+    const models: string[] = [];
+    globalThis.fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      models.push(body.model);
+      return new Response(JSON.stringify(body.model.startsWith("qwen/")
+        ? { error: { message: "quota" } }
+        : { choices: [{ message: { content: '```json\n{"answer":"ok"}\n```' } }], usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 } }),
+      { status: body.model.startsWith("qwen/") ? 429 : 200, headers: { "Content-Type": "application/json" } });
+    };
+    try {
+      const result = await generateWithModelRotation<{ answer: string }>({
+        kind: "turn",
+        config: readProviderConfiguration({ GROQ_API_KEY: "test-key" }),
+        systemInstruction: "Static instruction",
+        initialPrompt: "Fictional learner turn",
+        schemaName: "test",
+        jsonSchema: { type: "object", properties: { answer: { type: "string" } } },
+        validate,
+      });
+      assert.deepEqual(models, ["qwen/qwen3.8-27b", "openai/gpt-oss-20b"]);
+      assert.equal(result.fallbackUsed, true);
+      assert.equal(result.data.answer, "ok");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
