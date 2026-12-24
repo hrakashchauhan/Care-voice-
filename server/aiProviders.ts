@@ -421,7 +421,10 @@ export async function synthesizeWithGroq(
       return { audioBase64: null, audioMimeType: null, fallbackReason };
     }
     const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length > 3_400_000) return { audioBase64: null, audioMimeType: null, fallbackReason: "Generated voice audio exceeded the safe size limit." };
+    if (bytes.length < 44 || bytes.toString("ascii", 0, 4) !== "RIFF" || bytes.toString("ascii", 8, 12) !== "WAVE") {
+      return { audioBase64: null, audioMimeType: null, fallbackReason: "Generated voice audio was not a valid WAV file." };
+    }
+    if (bytes.length > 2_500_000) return { audioBase64: null, audioMimeType: null, fallbackReason: "Generated voice audio exceeded the safe size limit." };
     return { audioBase64: bytes.toString("base64"), audioMimeType: "audio/wav", fallbackReason: null };
   } catch {
     return { audioBase64: null, audioMimeType: null, fallbackReason: "Groq voice is unavailable; the browser voice is active." };

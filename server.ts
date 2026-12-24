@@ -89,6 +89,21 @@ function clientSession(session: ActivePracticeSession) {
 }
 
 const app = express();
+function finalOutputMemoryLabel(
+  modelLabel: string | null,
+  memoryFacts: Array<{ text: string; type: string }>,
+  spokenReply: string
+): string | null {
+  const existing = modelLabel?.trim();
+  if (existing && existing.length <= 80) return existing;
+  const reply = spokenReply.toLowerCase();
+  const fact = [...memoryFacts].reverse().find(({ text }) => {
+    const terms = text.toLowerCase().match(/[a-z]{4,}/g) ?? [];
+    return terms.some((term) => reply.includes(term));
+  });
+  return fact ? fact.text.trim().slice(0, 80) : null;
+}
+
 const requests = new Map<string, number>();
 setInterval(() => requests.clear(), 60_000).unref();
 app.use("/api", (req, res, next) => {
@@ -229,7 +244,7 @@ app.post("/api/turn", async (req: Request, res: Response) => {
     const effectiveSpeechMetrics = speechMetrics
       ? { ...speechMetrics, wordCount: measuredWordCount, wordsPerMinute: measuredWordsPerMinute }
       : null;
-    const rushedCadence = Boolean(effectiveSpeechMetrics?.interruptedResident || measuredWordsPerMinute > 175);
+    const rushedCadence = Boolean(effectiveSpeechMetrics?.interruptedResident || measuredWordsPerMinute >= 190);
     const currentTrust = clampTrust(session.trust_score);
     const history = [
       { speaker: "resident" as const, text: session.opening_line, trust: currentTrust },
@@ -287,13 +302,14 @@ app.post("/api/turn", async (req: Request, res: Response) => {
     const modelDistressDetected = !ruleDistressDetected &&
       generated.data.student_distress_detected && hasStudentDistressAttribution(transcriptForTurn);
     const triggeredSafety = ruleDistressDetected || modelDistressDetected;
+    const rushedTurn = rushedCadence || generated.data.tone_assessment === "rushed_directive";
     const validatedOutput: TurnModelOutput = {
       ...generated.data,
       student_transcript: transcriptForTurn.trim(),
       student_distress_detected: triggeredSafety,
-      tone_assessment: rushedCadence && !triggeredSafety ? "rushed_directive" : generated.data.tone_assessment,
+      tone_assessment: rushedTurn && !triggeredSafety ? "rushed_directive" : generated.data.tone_assessment,
       trust_delta: enforceToneTrustDelta(
-        rushedCadence && !triggeredSafety ? "rushed_directive" : generated.data.tone_assessment,
+        rushedTurn && !triggeredSafety ? "rushed_directive" : generated.data.tone_assessment,
         generated.data.trust_delta
       ),
     };
@@ -313,11 +329,22 @@ app.post("/api/turn", async (req: Request, res: Response) => {
         : enforceToneTrustDelta(rawFinalOutput.tone_assessment, rawFinalOutput.trust_delta),
     };
 
-    const cleanSpokenReply = sanitizeSpokenDialogue(rawFinalOutput.spoken_reply);
+    const cleanSpokenReply = sanitizeSpokenDialogue(
+      rushedTurn && !triggeredSafety
+        ? session.resident_id === "margaret"
+          ? "Please don't rush me—I'm not getting up when you talk to me like that."
+          : "Don't rush me. I won't get up while you're ordering me around."
+        : rawFinalOutput.spoken_reply
+    );
     if (!cleanSpokenReply) throw new Error("Empty dialogue");
     const finalOutput: TurnModelOutput = {
       ...rawFinalOutput,
       spoken_reply: cleanSpokenReply,
+      recalled_memory: finalOutputMemoryLabel(
+        rawFinalOutput.recalled_memory,
+        session.memory_facts,
+        cleanSpokenReply
+      ),
     };
 
     const newTrust = triggeredSafety
@@ -546,7 +573,7 @@ async function synthesizeSpeech(config: ReturnType<typeof readProviderConfigurat
     wavs.push(Buffer.from(result.audioBase64, "base64"));
   }
   const combined = combineWavChunks(wavs);
-  if (!combined || combined.byteLength > 3_400_000) return { audioBase64: null, audioMimeType: null, ttsFallbackReason: "Generated voice audio could not be prepared safely." };
+  if (!combined || combined.byteLength > 2_500_000) return { audioBase64: null, audioMimeType: null, ttsFallbackReason: "Generated voice audio could not be prepared safely." };
   return { audioBase64: Buffer.from(combined).toString("base64"), audioMimeType: "audio/wav", ttsFallbackReason: null };
 }
 

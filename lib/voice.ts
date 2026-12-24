@@ -38,10 +38,11 @@ export function combineWavChunks(chunks: Uint8Array[]): Uint8Array | null {
     const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
     let fmt: Uint8Array | null = null;
     let data: Uint8Array | null = null;
-    for (let offset = 12; offset + 8 <= wav.length;) {
+    const declaredEnd = Math.min(wav.length, view.getUint32(4, true) + 8);
+    for (let offset = 12; offset + 8 <= declaredEnd;) {
       const id = String.fromCharCode(...wav.slice(offset, offset + 4));
       const size = view.getUint32(offset + 4, true);
-      if (offset + 8 + size > wav.length) return null;
+      if (offset + 8 + size > declaredEnd) return null;
       if (id === "fmt ") fmt = wav.slice(offset, offset + 8 + size);
       if (id === "data") data = wav.slice(offset + 8, offset + 8 + size);
       offset += 8 + size + (size % 2);
