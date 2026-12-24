@@ -9,6 +9,7 @@ import {
   ProviderRequestError,
   readProviderConfiguration,
   StructuredOutputError,
+  synthesizeWithGroq,
   toStrictGroqSchema,
 } from "./aiProviders.ts";
 
@@ -233,6 +234,18 @@ describe("CareVoice provider configuration and recovery", () => {
       assert.deepEqual(models, ["qwen/qwen3.8-27b", "openai/gpt-oss-20b"]);
       assert.equal(result.fallbackUsed, true);
       assert.equal(result.data.answer, "ok");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("reports Orpheus terms acceptance without exposing provider details", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: "The model requires terms acceptance. Internal request detail." } }), { status: 400 });
+    try {
+      const result = await synthesizeWithGroq(readProviderConfiguration({ GROQ_API_KEY: "test-key" }), "Good morning, dear.", "diana");
+      assert.equal(result.audioBase64, null);
+      assert.equal(result.fallbackReason, "Accept Groq Orpheus terms to enable Margaret's natural voice.");
     } finally {
       globalThis.fetch = originalFetch;
     }

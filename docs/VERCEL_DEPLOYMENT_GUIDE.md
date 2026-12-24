@@ -87,7 +87,7 @@ To obtain a Groq key if the local `.env` has none, open [Groq API Keys](https://
 
 ## 4. Check Groq Orpheus access
 
-Open [Groq Orpheus text-to-speech documentation](https://console.groq.com/docs/text-to-speech/orpheus) and follow any model access or terms prompt in the Groq Console. If access is not enabled, deployment still works: the app returns a clean no-audio response and uses the matching-gender browser voice.
+Sign in to the Groq account that owns `GROQ_API_KEY` and accept the Orpheus terms at [Groq Orpheus Playground](https://console.groq.com/playground?model=canopylabs%2Forpheus-v1-english). Without acceptance, Groq returns HTTP 400 and the app uses the browser voice. The live screen now explains this fallback and links to the acceptance page. For supported voice IDs and vocal directions, see [Groq Orpheus documentation](https://console.groq.com/docs/text-to-speech/orpheus).
 
 ## 5. Deploy to Production
 

@@ -53,6 +53,7 @@ export interface ActiveResidentAudio {
   audioBase64: string | null;
   audioMimeType: string | null;
   voiceStyleCue?: string;
+  ttsFallbackReason?: string | null;
 }
 
 interface LiveRoleplayStudioProps {
@@ -238,6 +239,7 @@ export function LiveRoleplayStudio({
         turnId: activeResidentAudio.id,
         ttsEngine,
         speechLocale,
+        ttsError: activeResidentAudio.ttsFallbackReason ?? undefined,
       }
     );
   }, [activeResidentAudio, residentId, speechLocale, ttsEngine]);
@@ -1571,6 +1573,14 @@ export function LiveRoleplayStudio({
 
           {/* Bottom Control Dock: Voice Dock / Text Composer / Mic-Blocked Fallback */}
           <div className="voice-dock sticky bottom-0 z-20 w-full flex flex-col items-center gap-1.5 shrink-0 bg-surface-container/95 backdrop-blur-md pt-2 pb-1">
+            {playback.ttsError && (
+              <div className="w-full max-w-xl rounded-[14px] border border-warning/25 bg-warning-container px-3 py-2 text-xs text-on-surface-variant" role="status">
+                <span>{playback.ttsError}</span>
+                {playback.ttsError.includes("Accept Groq Orpheus terms") && (
+                  <a className="ml-1 font-semibold underline" href="https://console.groq.com/playground?model=canopylabs%2Forpheus-v1-english" target="_blank" rel="noreferrer">Open Groq voice setup</a>
+                )}
+              </div>
+            )}
             {micBlocked && inputMode === "voice" ? (
               <div className="w-full max-w-xl flex flex-col items-center gap-1.5">
                 <div

@@ -394,9 +394,9 @@ export async function synthesizeWithGroq(
   config: ProviderConfiguration,
   text: string,
   voice: string
-): Promise<{ audioBase64: string | null; audioMimeType: string | null }> {
+): Promise<{ audioBase64: string | null; audioMimeType: string | null; fallbackReason: string | null }> {
   if (!config.groqApiKey || !text.trim() || text.length > 185) {
-    return { audioBase64: null, audioMimeType: null };
+    return { audioBase64: null, audioMimeType: null, fallbackReason: "Voice request is unavailable." };
   }
   try {
     const response = await fetch(`${GROQ_API_BASE_URL}/audio/speech`, {
@@ -405,12 +405,26 @@ export async function synthesizeWithGroq(
       headers: { Authorization: `Bearer ${config.groqApiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({ model: "canopylabs/orpheus-v1-english", input: text, voice, response_format: "wav" }),
     });
-    if (!response.ok) return { audioBase64: null, audioMimeType: null };
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => "");
+      let providerMessage = "";
+      try {
+        providerMessage = String((JSON.parse(errorText) as { error?: { message?: string } }).error?.message ?? "");
+      } catch {
+        providerMessage = "";
+      }
+      const fallbackReason = /requires terms acceptance/i.test(providerMessage)
+        ? "Accept Groq Orpheus terms to enable Margaret's natural voice."
+        : response.status === 429
+          ? "Groq voice quota reached; the browser voice is active."
+          : "Groq voice is unavailable; the browser voice is active.";
+      return { audioBase64: null, audioMimeType: null, fallbackReason };
+    }
     const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length > 3_400_000) return { audioBase64: null, audioMimeType: null };
-    return { audioBase64: bytes.toString("base64"), audioMimeType: "audio/wav" };
+    if (bytes.length > 3_400_000) return { audioBase64: null, audioMimeType: null, fallbackReason: "Generated voice audio exceeded the safe size limit." };
+    return { audioBase64: bytes.toString("base64"), audioMimeType: "audio/wav", fallbackReason: null };
   } catch {
-    return { audioBase64: null, audioMimeType: null };
+    return { audioBase64: null, audioMimeType: null, fallbackReason: "Groq voice is unavailable; the browser voice is active." };
   }
 }
 

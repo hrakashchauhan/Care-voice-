@@ -436,6 +436,7 @@ export default function App() {
         voiceStyleCue?: string;
         audioBase64?: string | null;
         audioMimeType?: string | null;
+        ttsFallbackReason?: string | null;
         usage?: UsageMetrics;
         provider?: string;
         model?: string;
@@ -518,6 +519,7 @@ export default function App() {
         audioBase64: data.audioBase64 ?? null,
         audioMimeType: data.audioMimeType ?? null,
         voiceStyleCue: data.voiceStyleCue,
+        ttsFallbackReason: data.ttsFallbackReason,
       });
       setScreen("roleplay");
     } catch (err) {
@@ -832,6 +834,7 @@ export default function App() {
           audioBase64: data.audioBase64 ?? null,
           audioMimeType: data.audioMimeType ?? null,
           voiceStyleCue: data.voice_style_cue,
+          ttsFallbackReason: typeof data.ttsFallbackReason === "string" ? data.ttsFallbackReason : null,
         });
       }
     } catch (err) {

@@ -538,21 +538,21 @@ if (!process.env.VERCEL?.trim()) startServer();
 
 async function synthesizeSpeech(config: ReturnType<typeof readProviderConfiguration>, text: string, voice: string, directions: string[] = []) {
   const chunks = splitSpeech(text, 185, directions);
-  if (!chunks.length) return { audioBase64: null, audioMimeType: null };
+  if (!chunks.length) return { audioBase64: null, audioMimeType: null, ttsFallbackReason: "No voice text was available." };
   const wavs: Uint8Array[] = [];
   for (const chunk of chunks) {
     const result = await synthesizeWithGroq(config, chunk, voice);
-    if (!result.audioBase64) return { audioBase64: null, audioMimeType: null };
+    if (!result.audioBase64) return { audioBase64: null, audioMimeType: null, ttsFallbackReason: result.fallbackReason };
     wavs.push(Buffer.from(result.audioBase64, "base64"));
   }
   const combined = combineWavChunks(wavs);
-  if (!combined || combined.byteLength > 3_400_000) return { audioBase64: null, audioMimeType: null };
-  return { audioBase64: Buffer.from(combined).toString("base64"), audioMimeType: "audio/wav" };
+  if (!combined || combined.byteLength > 3_400_000) return { audioBase64: null, audioMimeType: null, ttsFallbackReason: "Generated voice audio could not be prepared safely." };
+  return { audioBase64: Buffer.from(combined).toString("base64"), audioMimeType: "audio/wav", ttsFallbackReason: null };
 }
 
 async function safeSynthesizeSpeech(text: string, voice: string, directions: string[] = []) {
   try { return await synthesizeSpeech(readProviderConfiguration(), text, voice, directions); }
-  catch { return { audioBase64: null, audioMimeType: null }; }
+  catch { return { audioBase64: null, audioMimeType: null, ttsFallbackReason: "Groq voice is not configured; the browser voice is active." }; }
 }
 
 export default app;

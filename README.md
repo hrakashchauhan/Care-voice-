@@ -17,7 +17,7 @@ Mic -> browser STT / Groq Whisper fallback -> Express API
 - React, TypeScript, Vite, and Express; five connected views; responsive layouts.
 - `/api/session/start`, `/api/turn`, `/api/feedback`, and `/api/health` use Zod validation. HMAC-signed client tokens carry bounded session state across serverless invocations; no database or process-local session dependency.
 - Groq is primary; Groq rotates three model buckets on eligible quota/server failures, with optional Cerebras failover. Keys stay server-side. Local policy clauses are bundled in TypeScript and ranked with BM25.
-- Margaret uses Orpheus `hannah`/`diana` and female browser voices; Arthur uses `daniel`/`troy` and male browser voices; the facilitator uses `autumn`. TTS is capped at 185 characters per request and evals set `skipTts`.
+- Margaret uses Orpheus `diana` (female) with mood-matched vocal directions and `hannah` as the alternate profile; Arthur uses `daniel`/`troy` and male browser voices; the facilitator uses `autumn`. TTS is capped at 185 characters per request and evals set `skipTts`.
 - No real student or resident data is used or needed.
 
 ## Three-step local setup
