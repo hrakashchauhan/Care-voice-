@@ -23,7 +23,7 @@ Do not paste API keys, signing secrets, or passwords into chat, GitHub, or this 
    git status --short
    ```
 
-   The branch should be `main`. The `.env` file must not appear as an ordinary changed or untracked file.
+   The branch should be `main`. The `.env` file must not appear as an ordinary changed or untracked file. The current pushed commit is `d0f79da` or a later commit that includes the serverless function fix.
 
 3. Confirm `.env` is ignored and not tracked:
 
@@ -56,8 +56,8 @@ Do not paste API keys, signing secrets, or passwords into chat, GitHub, or this 
 
 1. Sign in at [https://vercel.com/login](https://vercel.com/login).
 2. Open [https://vercel.com/new](https://vercel.com/new).
-3. Choose **Import Git Repository**, select [hrakashchauhan/Care-voice-](https://github.com/hrakashchauhan/Care-voice-), and click **Import**. If Vercel asks for GitHub access, grant access to this repository. If Git prompts you to sign in, use [https://github.com/login](https://github.com/login).
-4. Use the repository root as **Root Directory**. The checked-in `vercel.json` supplies the build command (`npm run build`), static output (`dist`), Express function settings, and security headers. Do not change the project to Next.js.
+3. Choose **Import Git Repository**, select exactly [hrakashchauhan/Care-voice-](https://github.com/hrakashchauhan/Care-voice-) (with the trailing hyphen), branch `main`, and click **Import**. Do not select `hrakashchauhan/carevoice`; that is a different repository. If Vercel asks for GitHub access, grant access to `Care-voice-`. If Git prompts you to sign in, use [https://github.com/login](https://github.com/login).
+4. Use the repository root as **Root Directory**. The checked-in `vercel.json` supplies the build command (`npm run build`), static output (`dist`), Express function settings, and security headers. `api/[...route].ts` is the Vercel Express function entry. Do not change the project to Next.js.
 5. If Vercel offers to deploy before environment variables are entered, cancel that first deployment and add the variables in the next section.
 
 ## 3. Add Production environment variables

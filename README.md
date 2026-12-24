@@ -41,7 +41,7 @@ The quota-safe smoke suite sends fictional inputs with `skipTts: true` and space
 
 ## Deployment and limitations
 
-Vercel uses the Vite build and Express serverless entry in `server.ts`; production needs `GROQ_API_KEY`, `SESSION_SIGNING_SECRET`, and `PRIMARY_PROVIDER=groq`. `CEREBRAS_API_KEY` is optional. Set all values in Vercel Project Settings, not in source. The live URL remains pending authenticated deployment.
+Vercel serves the Vite build and routes API requests through `api/[...route].ts` to the Express app in `server.ts`; production needs `GROQ_API_KEY`, `SESSION_SIGNING_SECRET`, and `PRIMARY_PROVIDER=groq`. `CEREBRAS_API_KEY` is optional. Set all values in Vercel Project Settings, not in source. The live URL remains pending production deployment.
 
 Browser STT accents and prosody vary by device. This is turn-based, not full-duplex barge-in. Free-tier capacity, provider logging/retention, and model access can change; use fictional data only. Educator field testing and clinical review have not been completed. The simulator is not clinical advice or a validated competency assessment.
 

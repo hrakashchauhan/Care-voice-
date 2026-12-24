@@ -530,7 +530,7 @@ async function startServer() {
   });
 }
 
-startServer();
+if (!process.env.VERCEL?.trim()) startServer();
 
 async function synthesizeSpeech(config: ReturnType<typeof readProviderConfiguration>, text: string, voice: string) {
   const chunks = splitSpeech(text, 185);
@@ -550,3 +550,5 @@ async function safeSynthesizeSpeech(text: string, voice: string) {
   try { return await synthesizeSpeech(readProviderConfiguration(), text, voice); }
   catch { return { audioBase64: null, audioMimeType: null }; }
 }
+
+export default app;
