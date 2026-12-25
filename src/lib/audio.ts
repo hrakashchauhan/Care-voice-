@@ -1,6 +1,12 @@
 import { ActiveResidentId, MoodLevel } from "../types/carevoice";
 
 export const MIN_RECORDING_MS = 400;
+export const AUDIO_VOLUME_STORAGE_KEY = "carevoice_audio_volume_v1";
+export const VAD_MIN_THRESHOLD = 0.032;
+export const VAD_NOISE_MULTIPLIER = 2.0;
+export const VAD_CALIBRATION_MS = 300;
+export const DEFAULT_WAV_GAIN_BOOST = 1.65;
+export const MAX_WAV_GAIN = 2.0;
 
 export function sanitizeVerbatimDialogue(rawText: string): string {
   return rawText
@@ -11,6 +17,15 @@ export function sanitizeVerbatimDialogue(rawText: string): string {
     .replace(/\s+/g, " ")
     .replace(/^[“"'`]+|[”"'`]+$/g, "")
     .trim();
+}
+
+export interface VolumeState {
+  volume: number;
+  muted: boolean;
+}
+
+export interface VoiceCaptureOptions {
+  onInterimText?: (text: string) => void;
 }
 
 export interface PlaybackState {
@@ -25,24 +40,151 @@ export interface PlaybackState {
   ttsMs?: number;
   ttsTurnId?: string | null;
   voiceName?: string | null;
+  resolvedVoiceId?: string | null;
   voiceGender?: "female" | "male";
 }
 
-const FEMALE = /\b(karen|catherine|aria|jenny|zira|samantha|victoria|female)\b|google us english(?:\b|$)/i;
-const MALE = /\b(david|mark|george|daniel|guy|ryan|james|alex|oliver|male)\b/i;
+const FEMALE = /\b(?:zira|hazel|susan|linda|catherine|karen|aria|jenny|sara|sonia|libby|natasha|neerja|heera|samantha|victoria|female|google uk english female|google us english)\b/i;
+const MALE = /\b(?:david|mark|george|daniel|guy|ryan|james|alex|oliver|ravi|prabhat|male|google uk english male)\b/i;
+const NATURAL_VOICE_RE = /\b(?:natural|neural|online)\b/i;
+const PREFERRED_QUALITY_VOICE_RE =
+  /google uk english (?:female|male)|google us english|\bmicrosoft (?:libby|sonia|aria|natasha|ryan|guy)\b|\b(?:samantha|karen|daniel)\b/i;
+const LEGACY_ROBOTIC_VOICE_RE = /\bmicrosoft (?:zira|david|mark)\b/i;
 
 export function selectBrowserVoice(voices: SpeechSynthesisVoice[], gender: "female" | "male", locale: string): SpeechSynthesisVoice | null {
   const wanted = gender === "female" ? FEMALE : MALE;
   const blocked = gender === "female" ? MALE : FEMALE;
   const eligible = voices.filter((voice) => wanted.test(voice.name) && !blocked.test(voice.name));
-  const language = locale.toLowerCase().split("-")[0];
-  return eligible.find((voice) => voice.lang.toLowerCase().replace("_", "-") === locale.toLowerCase())
-    ?? eligible.find((voice) => voice.lang.toLowerCase().startsWith(language))
-    ?? eligible.find((voice) => voice.lang.toLowerCase().startsWith("en"))
-    ?? null;
+  if (eligible.length === 0) return null;
+
+  const normalizedLocale = locale.toLowerCase().replace(/_/g, "-");
+  const language = normalizedLocale.split("-")[0];
+
+  const scoreVoice = (voice: SpeechSynthesisVoice): number => {
+    const voiceLang = voice.lang.toLowerCase().replace(/_/g, "-");
+    let score = 0;
+    if (voiceLang === normalizedLocale) score += 90;
+    else if (voiceLang.startsWith(language)) score += 15;
+    else if (voiceLang.startsWith("en")) score += 5;
+
+    if (NATURAL_VOICE_RE.test(voice.name)) score += 40;
+    if (PREFERRED_QUALITY_VOICE_RE.test(voice.name)) score += 25;
+    if (LEGACY_ROBOTIC_VOICE_RE.test(voice.name)) score -= 85;
+    return score;
+  };
+
+  let best = eligible[0];
+  let bestScore = scoreVoice(best);
+  for (let i = 1; i < eligible.length; i += 1) {
+    const candidate = eligible[i];
+    const candidateScore = scoreVoice(candidate);
+    if (candidateScore > bestScore) {
+      best = candidate;
+      bestScore = candidateScore;
+    }
+  }
+  return best;
 }
 
-export async function waitForVoices(synthesis: SpeechSynthesis, timeoutMs = 800): Promise<SpeechSynthesisVoice[]> {
+export function clampVolume(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.max(0, Math.min(1, value));
+}
+
+export function computeBoostedGain(volume: number, muted: boolean): number {
+  if (muted) return 0;
+  return Math.min(MAX_WAV_GAIN, clampVolume(volume) * DEFAULT_WAV_GAIN_BOOST);
+}
+
+export function normalizeAgedCareTranscript(text: string): string {
+  return text
+    .replace(/\btake\s+(?:a\s+)?about\b/gi, "take a bath")
+    .replace(/\bsponge\s+about\b/gi, "sponge bath")
+    .replace(/\bbed\s+about\b/gi, "bed bath")
+    .replace(/\b(warm|warmer|soft)\s+tower(s?)\b/gi, "$1 towel$2")
+    .replace(/\bmargret\b/gi, "Margaret")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function computeVadThreshold(noiseFloor: number): number {
+  const safeFloor = Number.isFinite(noiseFloor) ? Math.max(0, noiseFloor) : 0;
+  return Math.max(VAD_MIN_THRESHOLD, safeFloor * VAD_NOISE_MULTIPLIER);
+}
+
+export class AdaptiveVadDetector {
+  private startedAt: number;
+  private calibrationMs: number;
+  private noiseSamples: number[] = [];
+  private noiseFloor = 0;
+  public heard = false;
+  public lastVoiceAt = 0;
+
+  constructor(startedAt = Date.now(), calibrationMs = VAD_CALIBRATION_MS) {
+    this.startedAt = startedAt;
+    this.calibrationMs = Math.max(0, calibrationMs);
+  }
+
+  reset(startedAt = Date.now()): void {
+    this.startedAt = startedAt;
+    this.noiseSamples = [];
+    this.noiseFloor = 0;
+    this.heard = false;
+    this.lastVoiceAt = 0;
+  }
+
+  markSpeechHeard(now = Date.now()): void {
+    this.heard = true;
+    this.lastVoiceAt = now;
+  }
+
+  getNoiseFloor(): number {
+    return this.noiseFloor;
+  }
+
+  getThreshold(): number {
+    return computeVadThreshold(this.noiseFloor);
+  }
+
+  isCalibrating(now = Date.now()): boolean {
+    return now - this.startedAt < this.calibrationMs;
+  }
+
+  processAmplitude(amplitude: number, now = Date.now()): {
+    calibrating: boolean;
+    speechDetected: boolean;
+    threshold: number;
+    noiseFloor: number;
+  } {
+    const safeAmp = Math.max(0, Math.min(1, Number.isFinite(amplitude) ? amplitude : 0));
+    if (this.isCalibrating(now)) {
+      this.noiseSamples.push(safeAmp);
+      const sum = this.noiseSamples.reduce((acc, sample) => acc + sample, 0);
+      this.noiseFloor = sum / this.noiseSamples.length;
+      return {
+        calibrating: true,
+        speechDetected: false,
+        threshold: this.getThreshold(),
+        noiseFloor: this.noiseFloor,
+      };
+    }
+
+    const threshold = this.getThreshold();
+    const speechDetected = safeAmp > threshold;
+    if (speechDetected) {
+      this.heard = true;
+      this.lastVoiceAt = now;
+    }
+    return {
+      calibrating: false,
+      speechDetected,
+      threshold,
+      noiseFloor: this.noiseFloor,
+    };
+  }
+}
+
+export async function waitForVoices(synthesis: SpeechSynthesis, timeoutMs = 600): Promise<SpeechSynthesisVoice[]> {
   const initial = synthesis.getVoices();
   if (initial.length) return initial;
   return await new Promise((resolve) => {
@@ -116,18 +258,30 @@ export function getPreferredSpeechInput(target: object | null): "WebSpeech" | "A
   return supportsSpeechRecognition(target) ? "WebSpeech" : "Audio";
 }
 
+export function extractSpeechTranscript(
+  results: ArrayLike<SpeechRecognitionResultLike>,
+  resultIndex = 0
+): { finalText: string; interimText: string } {
+  const finalParts: string[] = [];
+  const interimParts: string[] = [];
+  for (let index = Math.max(0, resultIndex); index < results.length; index += 1) {
+    const result = results[index];
+    const text = result?.[0]?.transcript?.trim();
+    if (!text) continue;
+    if (result?.isFinal) finalParts.push(text);
+    else interimParts.push(text);
+  }
+  return {
+    finalText: finalParts.join(" ").trim(),
+    interimText: interimParts.join(" ").trim(),
+  };
+}
+
 export function extractFinalSpeechText(
   results: ArrayLike<SpeechRecognitionResultLike>,
   resultIndex = 0
 ): string {
-  const finalParts: string[] = [];
-  for (let index = Math.max(0, resultIndex); index < results.length; index += 1) {
-    const result = results[index];
-    if (!result?.isFinal) continue;
-    const text = result[0]?.transcript?.trim();
-    if (text) finalParts.push(text);
-  }
-  return finalParts.join(" ").trim();
+  return extractSpeechTranscript(results, resultIndex).finalText;
 }
 
 export function pickSupportedRecorderMime(
@@ -198,22 +352,139 @@ function base64ToUint8Array(base64: string): Uint8Array {
 
 class VoiceAudioController {
   private audioCtx: AudioContext | null = null;
+  private masterCompressor: DynamicsCompressorNode | null = null;
+  private masterGain: GainNode | null = null;
   private bufferSource: AudioBufferSourceNode | null = null;
   private playbackAnalyser: AnalyserNode | null = null;
   private audioEl: HTMLAudioElement | null = null;
   private rafId: number | null = null;
   private fallbackTimer: number | null = null;
   private amplitudeListeners = new Set<(amp: number) => void>();
+  private rawAmplitudeListeners = new Set<(amp: number) => void>();
+  private volumeListeners = new Set<(state: VolumeState) => void>();
   private currentAmp = 0;
+  private volume = 1;
+  private muted = false;
 
-  // Caches raw audio clips cleanly by turnId and line key
+  // Caches raw audio clips cleanly by turnId, line key, and studentAudioId
   private turnClipCache = new Map<string, {
     audioBase64: string;
     mimeType: string;
     engine: "AudioClip";
   }>();
+  private studentClipCache = new Map<string, {
+    audioBase64: string;
+    mimeType: string;
+  }>();
   private lineUrlCache = new Map<string, string>();
   private turnUrlCache = new Map<string, string>();
+
+  constructor() {
+    const persisted = this.readPersistedVolumeState();
+    if (persisted) {
+      this.volume = persisted.volume;
+      this.muted = persisted.muted;
+    }
+  }
+
+  private getStorage(): Storage | null {
+    try {
+      if (typeof window !== "undefined" && window.localStorage) {
+        return window.localStorage;
+      }
+      if (typeof globalThis !== "undefined") {
+        const desc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+        if (desc && "value" in desc && desc.value) {
+          return desc.value as Storage;
+        }
+      }
+    } catch {
+      // Storage blocked
+    }
+    return null;
+  }
+
+  private readPersistedVolumeState(): VolumeState | null {
+    const storage = this.getStorage();
+    if (!storage) return null;
+    try {
+      const raw = storage.getItem(AUDIO_VOLUME_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<VolumeState> | null;
+      if (!parsed || typeof parsed !== "object") return null;
+      return {
+        volume: typeof parsed.volume === "number" ? clampVolume(parsed.volume) : 1,
+        muted: Boolean(parsed.muted),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private persistVolumeState(): void {
+    const storage = this.getStorage();
+    if (!storage) return;
+    try {
+      storage.setItem(
+        AUDIO_VOLUME_STORAGE_KEY,
+        JSON.stringify({ volume: this.volume, muted: this.muted })
+      );
+    } catch {
+      // Ignore storage quota/security errors
+    }
+  }
+
+  private getEffectiveVolume(): number {
+    return this.muted ? 0 : this.volume;
+  }
+
+  private applyEffectiveVolume(): void {
+    const effective = this.getEffectiveVolume();
+    if (this.masterGain) {
+      this.masterGain.gain.value = computeBoostedGain(this.volume, this.muted);
+    }
+    if (this.audioEl) {
+      this.audioEl.volume = effective;
+    }
+  }
+
+  getVolumeState(): VolumeState {
+    const persisted = this.readPersistedVolumeState();
+    if (persisted) {
+      this.volume = persisted.volume;
+      this.muted = persisted.muted;
+    }
+    return { volume: this.volume, muted: this.muted };
+  }
+
+  setVolume(nextVolume: number): VolumeState {
+    this.volume = clampVolume(nextVolume);
+    this.persistVolumeState();
+    this.applyEffectiveVolume();
+    const state = { volume: this.volume, muted: this.muted };
+    for (const listener of this.volumeListeners) {
+      listener(state);
+    }
+    return state;
+  }
+
+  setMuted(muted: boolean): VolumeState {
+    this.muted = Boolean(muted);
+    this.persistVolumeState();
+    this.applyEffectiveVolume();
+    const state = { volume: this.volume, muted: this.muted };
+    for (const listener of this.volumeListeners) {
+      listener(state);
+    }
+    return state;
+  }
+
+  subscribeVolume(listener: (state: VolumeState) => void): () => void {
+    this.volumeListeners.add(listener);
+    return () => {
+      this.volumeListeners.delete(listener);
+    };
+  }
 
   getAudioContextState(): "running" | "suspended" {
     return this.audioCtx?.state === "running" ? "running" : "suspended";
@@ -230,17 +501,50 @@ class VoiceAudioController {
     if (!Ctor) return null;
     try {
       this.audioCtx = new Ctor();
+      this.masterCompressor = null;
+      this.masterGain = null;
       return this.audioCtx;
     } catch {
       return null;
     }
   }
 
+  private getOrCreateOutputInput(ctx: AudioContext): AudioNode {
+    if (
+      this.masterCompressor &&
+      this.masterGain &&
+      this.masterCompressor.context === ctx &&
+      this.masterGain.context === ctx
+    ) {
+      this.masterGain.gain.value = computeBoostedGain(this.volume, this.muted);
+      return this.masterCompressor;
+    }
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = -18;
+    compressor.knee.value = 24;
+    compressor.ratio.value = 4;
+    compressor.attack.value = 0.003;
+    compressor.release.value = 0.2;
+
+    const gain = ctx.createGain();
+    gain.gain.value = computeBoostedGain(this.volume, this.muted);
+    compressor.connect(gain);
+    gain.connect(ctx.destination);
+
+    this.masterCompressor = compressor;
+    this.masterGain = gain;
+    return compressor;
+  }
+
   /**
-   * Call directly inside user-gesture handlers ("Start Voice Conversation")
-   * so autoplay policies allow immediate voice playback of Margaret's greeting.
+   * Call directly inside user-gesture handlers ("Start Voice Conversation",
+   * Mic, or Replay) so autoplay policies allow immediate voice playback and
+   * browser voices are warmed up.
    */
   unlockAudioContext(): void {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      void waitForVoices(window.speechSynthesis, 600);
+    }
     const ctx = this.getOrCreateAudioContext();
     if (!ctx) return;
     if (ctx.state === "suspended") {
@@ -264,6 +568,20 @@ class VoiceAudioController {
     return () => {
       this.amplitudeListeners.delete(listener);
     };
+  }
+
+  subscribeRawAmplitude(listener: (amp: number) => void): () => void {
+    this.rawAmplitudeListeners.add(listener);
+    return () => {
+      this.rawAmplitudeListeners.delete(listener);
+    };
+  }
+
+  private emitRawAmplitude(rawTarget: number): void {
+    const safe = Math.max(0, Math.min(1, Number.isFinite(rawTarget) ? rawTarget : 0));
+    for (const listener of this.rawAmplitudeListeners) {
+      listener(safe);
+    }
   }
 
   emitAmplitude(rawTarget: number): void {
@@ -293,6 +611,26 @@ class VoiceAudioController {
     return this.turnClipCache.has(turnId);
   }
 
+  cacheStudentClip(
+    studentAudioId: string,
+    audioBase64: string | null | undefined,
+    mimeType: string | null | undefined
+  ): void {
+    if (!studentAudioId || !audioBase64) return;
+    if (this.studentClipCache.size >= 50 && !this.studentClipCache.has(studentAudioId)) {
+      const oldestKey = this.studentClipCache.keys().next().value;
+      if (oldestKey !== undefined) this.studentClipCache.delete(oldestKey);
+    }
+    this.studentClipCache.set(studentAudioId, {
+      audioBase64,
+      mimeType: mimeType || "audio/webm",
+    });
+  }
+
+  hasStudentClip(studentAudioId: string): boolean {
+    return this.studentClipCache.has(studentAudioId);
+  }
+
   clearSessionCache(): void {
     this.stop();
     for (const url of this.lineUrlCache.values()) {
@@ -302,6 +640,7 @@ class VoiceAudioController {
       URL.revokeObjectURL(url);
     }
     this.turnClipCache.clear();
+    this.studentClipCache.clear();
     this.lineUrlCache.clear();
     this.turnUrlCache.clear();
   }
@@ -361,7 +700,7 @@ class VoiceAudioController {
     // Abort any overlapping resident voice immediately before capturing student mic
     this.stop();
 
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
     const chosenMime = pickSupportedRecorderMime();
     let recorder: MediaRecorder;
     try {
@@ -383,7 +722,7 @@ class VoiceAudioController {
     let micAnalyser: AnalyserNode | null = null;
     let micRafId: number | null = null;
     const ctx = this.getOrCreateAudioContext();
-    if (ctx && !prefersReducedMotion()) {
+    if (ctx) {
       try {
         if (ctx.state === "suspended") {
           await ctx.resume();
@@ -398,7 +737,9 @@ class VoiceAudioController {
         const tickMicAmp = () => {
           if (!micAnalyser) return;
           micAnalyser.getByteFrequencyData(bins);
-          this.emitAmplitude(computeNormalizedAmplitude(bins));
+          const amp = computeNormalizedAmplitude(bins);
+          this.emitRawAmplitude(amp);
+          this.emitAmplitude(amp);
           micRafId = requestAnimationFrame(tickMicAmp);
         };
         micRafId = requestAnimationFrame(tickMicAmp);
@@ -432,6 +773,7 @@ class VoiceAudioController {
         micAnalyser = null;
       }
       stream.getTracks().forEach((t) => t.stop());
+      this.emitRawAmplitude(0);
       this.emitAmplitude(0);
     };
 
@@ -515,7 +857,10 @@ class VoiceAudioController {
     };
   }
 
-  async startVoiceCapture(locale: string = "en-AU"): Promise<MicRecorderSession> {
+  async startVoiceCapture(
+    locale: string = "en-AU",
+    options?: VoiceCaptureOptions
+  ): Promise<MicRecorderSession> {
     const speechWindow =
       typeof window === "undefined"
         ? null
@@ -541,15 +886,21 @@ class VoiceAudioController {
         recognition = new RecognitionConstructor();
         recognition.lang = locale;
         recognition.continuous = true;
-        recognition.interimResults = false;
+        recognition.interimResults = true;
         recognition.onresult = (event) => {
           const speechEvent = event as SpeechRecognitionEventLike;
-          const nextText = extractFinalSpeechText(
+          const { finalText, interimText } = extractSpeechTranscript(
             speechEvent.results,
             speechEvent.resultIndex ?? 0
           );
-          if (nextText) {
-            recognizedText = [recognizedText, nextText].filter(Boolean).join(" ");
+          if (finalText) {
+            recognizedText = [recognizedText, finalText].filter(Boolean).join(" ");
+          }
+          const preview = normalizeAgedCareTranscript(
+            [recognizedText, interimText].filter(Boolean).join(" ")
+          );
+          if (preview) {
+            options?.onInterimText?.(preview);
           }
         };
         recognition.onerror = () => {
@@ -622,7 +973,8 @@ class VoiceAudioController {
           };
         }
 
-        if (recognizedText.trim() && !recognitionFailed) {
+        const normalizedRecognized = normalizeAgedCareTranscript(recognizedText.trim());
+        if (normalizedRecognized && !recognitionFailed) {
           return {
             audioBase64:
               recordedAudio && !recordedAudio.tooShort
@@ -631,7 +983,7 @@ class VoiceAudioController {
             mimeType: recordedAudio?.mimeType || "text/plain",
             durationMs,
             tooShort: false,
-            fallbackText: recognizedText.trim(),
+            fallbackText: normalizedRecognized,
             sttMs,
           };
         }
@@ -651,6 +1003,28 @@ class VoiceAudioController {
     };
   }
 
+  private resolvePlaybackIdentity(
+    residentId: ActiveResidentId,
+    options?: {
+      isFacilitator?: boolean;
+      resolvedVoiceId?: string;
+      voiceGender?: "female" | "male";
+      voiceName?: string;
+    }
+  ): { voiceGender: "female" | "male"; resolvedVoiceId: string; voiceName: string } {
+    const voiceGender: "female" | "male" =
+      options?.voiceGender ??
+      (options?.isFacilitator ? "female" : residentId === "arthur" ? "male" : "female");
+    const resolvedVoiceId =
+      options?.resolvedVoiceId ??
+      (options?.isFacilitator ? "autumn" : residentId === "arthur" ? "daniel" : "diana");
+    const displayId = resolvedVoiceId
+      ? `${resolvedVoiceId[0].toUpperCase()}${resolvedVoiceId.slice(1)}`
+      : "Voice";
+    const voiceName = options?.voiceName ?? `${displayId} (Orpheus WAV)`;
+    return { voiceGender, resolvedVoiceId, voiceName };
+  }
+
   async playAudioBase64(
     text: string,
     residentId: ActiveResidentId,
@@ -665,6 +1039,9 @@ class VoiceAudioController {
       speechLocale?: string;
       ttsError?: string;
       ttsMs?: number;
+      resolvedVoiceId?: string;
+      voiceGender?: "female" | "male";
+      voiceName?: string;
     }
   ): Promise<void> {
     this.stop();
@@ -691,15 +1068,16 @@ class VoiceAudioController {
         : undefined;
 
     if (!effectiveClip?.audioBase64) {
-      this.speakBrowserFallback(text, residentId, onState, {
+      await this.speakBrowserFallback(text, residentId, onState, {
         ...options,
         ttsError: options?.ttsError,
       });
       return;
     }
     const playbackEngine = effectiveClip.engine;
+    const identity = this.resolvePlaybackIdentity(residentId, options);
 
-    // Prefer Web Audio API AudioBufferSourceNode + AnalyserNode for reactive rings/equalizer
+    // Prefer Web Audio API AudioBufferSourceNode + AnalyserNode + Master GainNode
     const ctx = this.getOrCreateAudioContext();
     if (ctx) {
       try {
@@ -718,8 +1096,9 @@ class VoiceAudioController {
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 64;
         analyser.smoothingTimeConstant = 0.78;
+        const outputInput = this.getOrCreateOutputInput(ctx);
         source.connect(analyser);
-        analyser.connect(ctx.destination);
+        analyser.connect(outputInput);
 
         this.bufferSource = source;
         this.playbackAnalyser = analyser;
@@ -744,6 +1123,9 @@ class VoiceAudioController {
             ttsError: null,
             ttsMs: options?.ttsMs ?? 0,
             ttsTurnId: turnId,
+            voiceName: identity.voiceName,
+            resolvedVoiceId: identity.resolvedVoiceId,
+            voiceGender: identity.voiceGender,
           });
           this.rafId = requestAnimationFrame(tickPlayback);
         };
@@ -767,6 +1149,9 @@ class VoiceAudioController {
             ttsError: null,
             ttsMs: options?.ttsMs ?? 0,
             ttsTurnId: turnId,
+            voiceName: identity.voiceName,
+            resolvedVoiceId: identity.resolvedVoiceId,
+            voiceGender: identity.voiceGender,
           });
         };
 
@@ -791,12 +1176,17 @@ class VoiceAudioController {
         if (turnId) this.turnUrlCache.set(turnId, objectUrl);
         else this.lineUrlCache.set(cacheKey, objectUrl);
       } catch {
-        this.speakBrowserFallback(text, residentId, onState, options);
+        await this.speakBrowserFallback(text, residentId, onState, options);
         return;
       }
     }
 
-    await this.playObjectUrl(objectUrl, text, residentId, onState, options);
+    await this.playObjectUrl(objectUrl, text, residentId, onState, {
+      ...options,
+      resolvedVoiceId: identity.resolvedVoiceId,
+      voiceGender: identity.voiceGender,
+      voiceName: identity.voiceName,
+    });
   }
 
   async replayTurnAudio(
@@ -810,6 +1200,9 @@ class VoiceAudioController {
       isFacilitator?: boolean;
       ttsEngine?: "system";
       speechLocale?: string;
+      resolvedVoiceId?: string;
+      voiceGender?: "female" | "male";
+      voiceName?: string;
     }
   ): Promise<void> {
     const cached = this.turnClipCache.get(turnId);
@@ -826,7 +1219,9 @@ class VoiceAudioController {
           isFacilitator: options?.isFacilitator,
           ttsEngine: options?.ttsEngine,
           speechLocale: options?.speechLocale,
-
+          resolvedVoiceId: options?.resolvedVoiceId,
+          voiceGender: options?.voiceGender,
+          voiceName: options?.voiceName,
         }
       );
       return;
@@ -843,6 +1238,9 @@ class VoiceAudioController {
         isFacilitator: options?.isFacilitator,
         ttsEngine: options?.ttsEngine,
         speechLocale: options?.speechLocale,
+        resolvedVoiceId: options?.resolvedVoiceId,
+        voiceGender: options?.voiceGender,
+        voiceName: options?.voiceName,
       }
     );
   }
@@ -858,6 +1256,9 @@ class VoiceAudioController {
       isFacilitator?: boolean;
       ttsEngine?: "system";
       speechLocale?: string;
+      resolvedVoiceId?: string;
+      voiceGender?: "female" | "male";
+      voiceName?: string;
     }
   ): Promise<void> {
     this.stop();
@@ -877,7 +1278,9 @@ class VoiceAudioController {
           isFacilitator: options?.isFacilitator,
           ttsEngine: options?.ttsEngine,
           speechLocale: options?.speechLocale,
-
+          resolvedVoiceId: options?.resolvedVoiceId,
+          voiceGender: options?.voiceGender,
+          voiceName: options?.voiceName,
         }
       );
       return;
@@ -905,11 +1308,16 @@ class VoiceAudioController {
       ttsError?: string;
       speechLocale?: string;
       ttsMs?: number;
+      resolvedVoiceId?: string;
+      voiceGender?: "female" | "male";
+      voiceName?: string;
     }
   ): Promise<void> {
     const audio = new Audio(objectUrl);
+    audio.volume = this.getEffectiveVolume();
     this.audioEl = audio;
     const turnId = options?.turnId ?? null;
+    const identity = this.resolvePlaybackIdentity(residentId, options);
 
     const updateProgress = () => {
       if (!this.audioEl) return;
@@ -929,6 +1337,9 @@ class VoiceAudioController {
         ttsError: null,
         ttsMs: options?.ttsMs ?? 0,
         ttsTurnId: turnId,
+        voiceName: identity.voiceName,
+        resolvedVoiceId: identity.resolvedVoiceId,
+        voiceGender: identity.voiceGender,
       });
       if (!this.audioEl.paused) {
         this.rafId = requestAnimationFrame(updateProgress);
@@ -940,6 +1351,7 @@ class VoiceAudioController {
     };
     audio.onended = () => {
       if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+      this.audioEl = null;
       const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 6;
       this.emitAmplitude(0);
       onState({
@@ -953,10 +1365,13 @@ class VoiceAudioController {
         ttsError: null,
         ttsMs: options?.ttsMs ?? 0,
         ttsTurnId: turnId,
+        voiceName: identity.voiceName,
+        resolvedVoiceId: identity.resolvedVoiceId,
+        voiceGender: identity.voiceGender,
       });
     };
     audio.onerror = () => {
-      this.speakBrowserFallback(text, residentId, onState, options);
+      void this.speakBrowserFallback(text, residentId, onState, options);
     };
 
     try {
@@ -969,6 +1384,9 @@ class VoiceAudioController {
         duration: 6,
         usingFallback: false,
         activeTurnId: null,
+        voiceName: identity.voiceName,
+        resolvedVoiceId: identity.resolvedVoiceId,
+        voiceGender: identity.voiceGender,
       });
     }
   }
@@ -999,6 +1417,7 @@ class VoiceAudioController {
         ttsError: options?.ttsError ?? "Speech synthesis is unavailable in this browser.",
         ttsTurnId: turnId,
         voiceGender: gender,
+        resolvedVoiceId: null,
         voiceName: null,
       });
       return;
@@ -1010,15 +1429,29 @@ class VoiceAudioController {
     if (playbackId !== this.playbackId) return;
     const preferred = selectBrowserVoice(voices, gender, options?.speechLocale ?? "en-AU");
     if (!preferred || !cleanText) {
-      onState({ isPlaying: false, progress: 0, currentTime: 0, duration: estDuration, usingFallback: true, ttsEngine: "SpeechSynth", ttsError: "A matching browser voice is unavailable.", voiceGender: gender, voiceName: null, ttsTurnId: turnId });
+      onState({
+        isPlaying: false,
+        progress: 0,
+        currentTime: 0,
+        duration: estDuration,
+        usingFallback: true,
+        ttsEngine: "SpeechSynth",
+        ttsError: "A matching browser voice is unavailable.",
+        voiceGender: gender,
+        resolvedVoiceId: null,
+        voiceName: null,
+        ttsTurnId: turnId,
+      });
       return;
     }
     const utterance = new SpeechSynthesisUtterance(cleanText);
     utterance.lang = options?.speechLocale ?? "en-AU";
-    utterance.rate = options?.isFacilitator ? 0.94 : residentId === "arthur" ? 0.94 : 0.86;
-    utterance.pitch = options?.isFacilitator ? 1.03 : residentId === "arthur" ? 0.92 : 0.96;
+    utterance.volume = this.getEffectiveVolume();
+    utterance.rate = options?.isFacilitator ? 0.98 : 0.94;
+    utterance.pitch = options?.isFacilitator ? 1.0 : residentId === "arthur" ? 0.95 : 1.0;
 
     utterance.voice = preferred;
+    const displayVoiceName = `${preferred.name} (Browser)`;
 
     const startedAt = Date.now();
     const ttsStartedAt = performance.now();
@@ -1030,7 +1463,8 @@ class VoiceAudioController {
       usingFallback: true,
       activeTurnId: turnId,
       ttsEngine: "SpeechSynth",
-      voiceName: preferred.name,
+      voiceName: displayVoiceName,
+      resolvedVoiceId: preferred.name,
       voiceGender: gender,
       ttsError: options?.ttsError ?? null,
       ttsTurnId: turnId,
@@ -1046,6 +1480,9 @@ class VoiceAudioController {
         usingFallback: true,
         activeTurnId: turnId,
         ttsEngine: "SpeechSynth",
+        voiceName: displayVoiceName,
+        resolvedVoiceId: preferred.name,
+        voiceGender: gender,
         ttsError: options?.ttsError ?? null,
         ttsMs: Math.round(performance.now() - ttsStartedAt),
         ttsTurnId: turnId,
@@ -1065,6 +1502,9 @@ class VoiceAudioController {
         usingFallback: true,
         activeTurnId: turnId,
         ttsEngine: "SpeechSynth",
+        voiceName: displayVoiceName,
+        resolvedVoiceId: preferred.name,
+        voiceGender: gender,
         ttsError: options?.ttsError ?? null,
         ttsTurnId: turnId,
       });
@@ -1085,6 +1525,9 @@ class VoiceAudioController {
         usingFallback: true,
         activeTurnId: null,
         ttsEngine: "SpeechSynth",
+        voiceName: displayVoiceName,
+        resolvedVoiceId: preferred.name,
+        voiceGender: gender,
         ttsError: options?.ttsError ?? null,
         ttsTurnId: turnId,
       });
@@ -1098,9 +1541,286 @@ class VoiceAudioController {
       finish();
     }
   }
+
+  async speakText(
+    text: string,
+    options?: {
+      locale?: string;
+      gender?: "female" | "male";
+      rate?: number;
+      pitch?: number;
+      turnId?: string;
+      onState?: (state: PlaybackState) => void;
+    }
+  ): Promise<void> {
+    this.stop();
+    const cleanText = sanitizeVerbatimDialogue(text) || text.trim();
+    const locale = options?.locale ?? "en-AU";
+    const turnId = options?.turnId ?? null;
+    const estDuration = Math.max(1.5, Math.min(10, cleanText.split(/\s+/).length * 0.42));
+
+    if (!cleanText || typeof window === "undefined" || !("speechSynthesis" in window)) {
+      options?.onState?.({
+        isPlaying: false,
+        progress: 0,
+        currentTime: 0,
+        duration: estDuration,
+        usingFallback: true,
+        activeTurnId: null,
+        ttsEngine: "SpeechSynth",
+        ttsTurnId: turnId,
+        voiceGender: options?.gender,
+        resolvedVoiceId: null,
+        voiceName: null,
+      });
+      return;
+    }
+
+    const playbackId = this.playbackId;
+    const voices = await waitForVoices(window.speechSynthesis);
+    if (playbackId !== this.playbackId) return;
+
+    const normalizedLocale = locale.toLowerCase().replace(/_/g, "-");
+    const language = normalizedLocale.split("-")[0];
+    const preferred = options?.gender
+      ? selectBrowserVoice(voices, options.gender, locale)
+      : (voices.find((v) => v.lang.toLowerCase().replace(/_/g, "-") === normalizedLocale) ??
+          voices.find((v) => v.lang.toLowerCase().replace(/_/g, "-").startsWith(language)) ??
+          voices.find((v) => v.lang.toLowerCase().replace(/_/g, "-").startsWith("en")) ??
+          voices[0] ??
+          null);
+
+    if (options?.gender && !preferred) {
+      options?.onState?.({
+        isPlaying: false,
+        progress: 0,
+        currentTime: 0,
+        duration: estDuration,
+        usingFallback: true,
+        activeTurnId: null,
+        ttsEngine: "SpeechSynth",
+        ttsError: "A matching browser voice is unavailable.",
+        ttsTurnId: turnId,
+        voiceGender: options.gender,
+        resolvedVoiceId: null,
+        voiceName: null,
+      });
+      return;
+    }
+
+    const utterance = new SpeechSynthesisUtterance(cleanText);
+    utterance.lang = locale;
+    utterance.volume = this.getEffectiveVolume();
+    utterance.rate = options?.rate ?? 0.96;
+    utterance.pitch = options?.pitch ?? 1.0;
+    if (preferred) utterance.voice = preferred;
+
+    options?.onState?.({
+      isPlaying: true,
+      progress: 0,
+      currentTime: 0,
+      duration: estDuration,
+      usingFallback: true,
+      activeTurnId: turnId,
+      ttsEngine: "SpeechSynth",
+      ttsTurnId: turnId,
+      voiceGender: options?.gender,
+      resolvedVoiceId: preferred?.name ?? null,
+      voiceName: preferred?.name ?? null,
+    });
+
+    const finish = () => {
+      if (playbackId !== this.playbackId) return;
+      options?.onState?.({
+        isPlaying: false,
+        progress: 1,
+        currentTime: estDuration,
+        duration: estDuration,
+        usingFallback: true,
+        activeTurnId: null,
+        ttsEngine: "SpeechSynth",
+        ttsTurnId: turnId,
+        voiceGender: options?.gender,
+        resolvedVoiceId: preferred?.name ?? null,
+        voiceName: preferred?.name ?? null,
+      });
+    };
+
+    utterance.onend = finish;
+    utterance.onerror = finish;
+    try {
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      finish();
+    }
+  }
+
+  async replayStudentTurn(
+    studentAudioId: string | undefined,
+    fallbackText: string,
+    options?: {
+      locale?: string;
+      gender?: "female" | "male";
+      onState?: (state: PlaybackState) => void;
+    }
+  ): Promise<void> {
+    const cached = studentAudioId ? this.studentClipCache.get(studentAudioId) : undefined;
+    if (cached?.audioBase64) {
+      this.stop();
+      const ctx = this.getOrCreateAudioContext();
+      if (ctx) {
+        try {
+          if (ctx.state === "suspended") await ctx.resume();
+          const rawBytes = base64ToUint8Array(cached.audioBase64);
+          const arrayBuf = rawBytes.buffer.slice(
+            rawBytes.byteOffset,
+            rawBytes.byteOffset + rawBytes.byteLength
+          ) as ArrayBuffer;
+          const audioBuffer = await ctx.decodeAudioData(arrayBuf);
+          const source = ctx.createBufferSource();
+          source.buffer = audioBuffer;
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 64;
+          analyser.smoothingTimeConstant = 0.78;
+          const outputInput = this.getOrCreateOutputInput(ctx);
+          source.connect(analyser);
+          analyser.connect(outputInput);
+
+          this.bufferSource = source;
+          this.playbackAnalyser = analyser;
+          const duration = Math.max(0.3, audioBuffer.duration);
+          const startedAtCtx = ctx.currentTime;
+          const freqBins = new Uint8Array(analyser.frequencyBinCount);
+
+          const tick = () => {
+            if (!this.bufferSource || !this.playbackAnalyser) return;
+            const elapsed = Math.max(0, ctx.currentTime - startedAtCtx);
+            this.playbackAnalyser.getByteFrequencyData(freqBins);
+            this.emitAmplitude(computeNormalizedAmplitude(freqBins));
+            options?.onState?.({
+              isPlaying: true,
+              progress: Math.min(1, elapsed / duration),
+              currentTime: Math.min(duration, elapsed),
+              duration,
+              usingFallback: false,
+              activeTurnId: studentAudioId ?? null,
+              ttsEngine: "AudioClip",
+              ttsTurnId: studentAudioId ?? null,
+            });
+            this.rafId = requestAnimationFrame(tick);
+          };
+
+          source.onended = () => {
+            if (this.rafId !== null) {
+              cancelAnimationFrame(this.rafId);
+              this.rafId = null;
+            }
+            this.bufferSource = null;
+            this.playbackAnalyser = null;
+            this.emitAmplitude(0);
+            options?.onState?.({
+              isPlaying: false,
+              progress: 1,
+              currentTime: duration,
+              duration,
+              usingFallback: false,
+              activeTurnId: null,
+              ttsEngine: "AudioClip",
+              ttsTurnId: studentAudioId ?? null,
+            });
+          };
+
+          source.start(0);
+          this.rafId = requestAnimationFrame(tick);
+          return;
+        } catch {
+          // Fall through to HTMLAudioElement or speakText
+        }
+      }
+
+      try {
+        const playbackId = this.playbackId;
+        const bytes = base64ToUint8Array(cached.audioBase64);
+        const blob = new Blob([bytes.buffer as ArrayBuffer], { type: cached.mimeType || "audio/webm" });
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audio.volume = this.getEffectiveVolume();
+        this.audioEl = audio;
+        audio.onended = () => {
+          URL.revokeObjectURL(url);
+          if (playbackId !== this.playbackId) return;
+          this.audioEl = null;
+          this.emitAmplitude(0);
+          options?.onState?.({
+            isPlaying: false,
+            progress: 1,
+            currentTime: audio.duration || 1,
+            duration: audio.duration || 1,
+            usingFallback: false,
+            activeTurnId: null,
+            ttsEngine: "AudioClip",
+            ttsTurnId: studentAudioId ?? null,
+          });
+        };
+        audio.onerror = () => {
+          URL.revokeObjectURL(url);
+          if (playbackId !== this.playbackId) return;
+          this.audioEl = null;
+          void this.speakText(fallbackText, { ...options, turnId: studentAudioId });
+        };
+        options?.onState?.({
+          isPlaying: true,
+          progress: 0,
+          currentTime: 0,
+          duration: 1,
+          usingFallback: false,
+          activeTurnId: studentAudioId ?? null,
+          ttsEngine: "AudioClip",
+          ttsTurnId: studentAudioId ?? null,
+        });
+        await audio.play();
+        return;
+      } catch {
+        // Fall back cleanly to speakText
+      }
+    }
+
+    await this.speakText(fallbackText, { ...options, turnId: studentAudioId });
+  }
 }
 
 export const voiceAudio = new VoiceAudioController();
 
+export const subscribeRawAmplitude = (listener: (amp: number) => void) =>
+  voiceAudio.subscribeRawAmplitude(listener);
 export const startMicRecording = () => voiceAudio.startMicRecording();
-export const startVoiceCapture = (locale?: string) => voiceAudio.startVoiceCapture(locale);
+export const startVoiceCapture = (locale?: string, options?: VoiceCaptureOptions) =>
+  voiceAudio.startVoiceCapture(locale, options);
+export const setVolume = (volume: number) => voiceAudio.setVolume(volume);
+export const setMuted = (muted: boolean) => voiceAudio.setMuted(muted);
+export const getVolumeState = () => voiceAudio.getVolumeState();
+export const cacheStudentClip = (
+  studentAudioId: string,
+  audioBase64: string | null | undefined,
+  mimeType: string | null | undefined
+) => voiceAudio.cacheStudentClip(studentAudioId, audioBase64, mimeType);
+export const replayStudentTurn = (
+  studentAudioId: string | undefined,
+  fallbackText: string,
+  options?: {
+    locale?: string;
+    gender?: "female" | "male";
+    onState?: (state: PlaybackState) => void;
+  }
+) => voiceAudio.replayStudentTurn(studentAudioId, fallbackText, options);
+export const speakText = (
+  text: string,
+  options?: {
+    locale?: string;
+    gender?: "female" | "male";
+    rate?: number;
+    pitch?: number;
+    turnId?: string;
+    onState?: (state: PlaybackState) => void;
+  }
+) => voiceAudio.speakText(text, options);

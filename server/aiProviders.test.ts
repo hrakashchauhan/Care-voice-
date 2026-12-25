@@ -210,16 +210,73 @@ describe("CareVoice provider configuration and recovery", () => {
     );
   });
 
-  it("rotates Groq model buckets on 429 without consuming the JSON retry", async () => {
+  it("rotates TURN_MODELS in order on 429 without consuming the JSON retry", async () => {
+    const originalFetch = globalThis.fetch;
+    const models: string[] = [];
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      const provider = url.includes("cerebras.ai") ? "cerebras" : "groq";
+      models.push(`${provider}:${body.model}`);
+      const shouldRateLimit = provider === "groq";
+      return new Response(
+        JSON.stringify(
+          shouldRateLimit
+            ? { error: { message: "quota" } }
+            : {
+                choices: [{ message: { content: '```json\n{"answer":"ok"}\n```' } }],
+                usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 },
+              }
+        ),
+        { status: shouldRateLimit ? 429 : 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+    try {
+      const result = await generateWithModelRotation<{ answer: string }>({
+        kind: "turn",
+        config: readProviderConfiguration({
+          GROQ_API_KEY: "test-key",
+          CEREBRAS_API_KEY: "cerebras-key",
+        }),
+        systemInstruction: "Static instruction",
+        initialPrompt: "Fictional learner turn",
+        schemaName: "test",
+        jsonSchema: { type: "object", properties: { answer: { type: "string" } } },
+        validate,
+      });
+      assert.deepEqual(models, [
+        "groq:openai/gpt-oss-20b",
+        "groq:openai/gpt-oss-120b",
+        "groq:qwen/qwen3.8-27b",
+        "cerebras:gpt-oss-120b",
+      ]);
+      assert.equal(result.provider, "cerebras");
+      assert.equal(result.model, "gpt-oss-120b");
+      assert.equal(result.fallbackUsed, true);
+      assert.equal(result.data.answer, "ok");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("rotates Groq-only TURN_MODELS on 429 without Cerebras configured", async () => {
     const originalFetch = globalThis.fetch;
     const models: string[] = [];
     globalThis.fetch = async (_input, init) => {
       const body = JSON.parse(String(init?.body)) as { model: string };
       models.push(body.model);
-      return new Response(JSON.stringify(body.model.startsWith("qwen/")
-        ? { error: { message: "quota" } }
-        : { choices: [{ message: { content: '```json\n{"answer":"ok"}\n```' } }], usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 } }),
-      { status: body.model.startsWith("qwen/") ? 429 : 200, headers: { "Content-Type": "application/json" } });
+      const isThird = body.model === "qwen/qwen3.8-27b";
+      return new Response(
+        JSON.stringify(
+          isThird
+            ? {
+                choices: [{ message: { content: '{"answer":"ok"}' } }],
+                usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 },
+              }
+            : { error: { message: "quota" } }
+        ),
+        { status: isThird ? 200 : 429, headers: { "Content-Type": "application/json" } }
+      );
     };
     try {
       const result = await generateWithModelRotation<{ answer: string }>({
@@ -231,7 +288,11 @@ describe("CareVoice provider configuration and recovery", () => {
         jsonSchema: { type: "object", properties: { answer: { type: "string" } } },
         validate,
       });
-      assert.deepEqual(models, ["qwen/qwen3.8-27b", "openai/gpt-oss-20b"]);
+      assert.deepEqual(models, [
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-120b",
+        "qwen/qwen3.8-27b",
+      ]);
       assert.equal(result.fallbackUsed, true);
       assert.equal(result.data.answer, "ok");
     } finally {
@@ -246,6 +307,262 @@ describe("CareVoice provider configuration and recovery", () => {
       const result = await synthesizeWithGroq(readProviderConfiguration({ GROQ_API_KEY: "test-key" }), "Good morning, dear.", "diana");
       assert.equal(result.audioBase64, null);
       assert.equal(result.fallbackReason, "Accept Groq Orpheus terms to enable Margaret's natural voice.");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("enforces the 200-char Orpheus input limit before calling Groq", async () => {
+    const originalFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    const validWav = Buffer.alloc(64);
+    validWav.write("RIFF", 0, "ascii");
+    validWav.write("WAVE", 8, "ascii");
+
+    globalThis.fetch = async () => {
+      fetchCalls += 1;
+      return new Response(validWav, { status: 200, headers: { "Content-Type": "audio/wav" } });
+    };
+
+    try {
+      const config = readProviderConfiguration({ GROQ_API_KEY: "test-key" });
+      const overLimit = "a".repeat(201);
+      const rejected = await synthesizeWithGroq(config, overLimit, "diana");
+      assert.equal(rejected.audioBase64, null);
+      assert.equal(rejected.audioMimeType, null);
+      assert.equal(rejected.fallbackReason, "Voice request is unavailable.");
+      assert.equal(fetchCalls, 0);
+
+      const exactLimit = "b".repeat(200);
+      const accepted = await synthesizeWithGroq(config, exactLimit, "diana");
+      assert.equal(accepted.audioMimeType, "audio/wav");
+      assert.equal(accepted.fallbackReason, null);
+      assert.equal(accepted.audioBase64, validWav.toString("base64"));
+      assert.equal(fetchCalls, 1);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("validates RIFF/WAVE magic bytes across allowed WAV content types up to 2.5 MB", async () => {
+    const originalFetch = globalThis.fetch;
+    const makeWav = (size = 64) => {
+      const buf = Buffer.alloc(size);
+      buf.write("RIFF", 0, "ascii");
+      buf.write("WAVE", 8, "ascii");
+      return buf;
+    };
+
+    try {
+      const config = readProviderConfiguration({ GROQ_API_KEY: "test-key" });
+      const allowedTypes = ["audio/wav", "audio/x-wav", "audio/wave", "application/octet-stream"];
+
+      for (const [idx, contentType] of allowedTypes.entries()) {
+        const wav = makeWav(64 + idx);
+        globalThis.fetch = async () =>
+          new Response(wav, { status: 200, headers: { "Content-Type": contentType } });
+        const res = await synthesizeWithGroq(config, `Valid wav type ${idx}`, "diana");
+        assert.equal(res.audioMimeType, "audio/wav");
+        assert.equal(res.audioBase64, wav.toString("base64"));
+        assert.equal(res.fallbackReason, null);
+      }
+
+      // Exact 2,500,000 byte limit passes
+      const maxWav = makeWav(2_500_000);
+      globalThis.fetch = async () =>
+        new Response(maxWav, { status: 200, headers: { "Content-Type": "audio/wav" } });
+      const maxRes = await synthesizeWithGroq(config, "Exact 2.5MB wav payload", "diana");
+      assert.equal(maxRes.audioMimeType, "audio/wav");
+      assert.equal(maxRes.fallbackReason, null);
+
+      // Over 2,500,000 bytes fails
+      const oversizedWav = makeWav(2_500_001);
+      globalThis.fetch = async () =>
+        new Response(oversizedWav, { status: 200, headers: { "Content-Type": "audio/wav" } });
+      const oversizedRes = await synthesizeWithGroq(config, "Oversized wav payload", "diana");
+      assert.equal(oversizedRes.audioBase64, null);
+      assert.match(oversizedRes.fallbackReason ?? "", /size limit/i);
+
+      // Unsupported content type fails
+      globalThis.fetch = async () =>
+        new Response(makeWav(), { status: 200, headers: { "Content-Type": "audio/mpeg" } });
+      const wrongType = await synthesizeWithGroq(config, "Wrong content type", "diana");
+      assert.equal(wrongType.audioBase64, null);
+      assert.match(wrongType.fallbackReason ?? "", /unsupported media type/i);
+
+      // Non-RIFF/WAVE payload fails
+      const fakeWav = Buffer.from("ID3not-a-real-wav-file-with-enough-bytes-to-exceed-44-bytes");
+      globalThis.fetch = async () =>
+        new Response(fakeWav, { status: 200, headers: { "Content-Type": "audio/wav" } });
+      const invalidMagic = await synthesizeWithGroq(config, "Invalid magic bytes", "diana");
+      assert.equal(invalidMagic.audioBase64, null);
+      assert.match(invalidMagic.fallbackReason ?? "", /not a valid WAV file/i);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("logs exact upstream HTTP status and reason when Orpheus TTS fails", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalConsoleError = console.error;
+    const logged: Array<{ message: unknown; meta: unknown }> = [];
+
+    console.error = (message?: unknown, meta?: unknown) => {
+      logged.push({ message, meta });
+    };
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ error: { message: "Upstream Orpheus gateway timeout" } }), {
+        status: 503,
+        headers: { "Content-Type": "application/json" },
+      });
+
+    try {
+      const config = readProviderConfiguration({ GROQ_API_KEY: "test-key" });
+      const result = await synthesizeWithGroq(config, "Please pause for a moment.", "daniel");
+      assert.equal(result.audioBase64, null);
+      assert.equal(result.fallbackReason, "Groq voice is unavailable; the browser voice is active.");
+      assert.equal(logged.length, 1);
+      assert.equal(logged[0].message, "Groq Orpheus TTS failed");
+      assert.deepEqual(logged[0].meta, {
+        status: 503,
+        voice: "daniel",
+        reason: "Upstream Orpheus gateway timeout",
+      });
+
+      // Also check non-JSON error body & 429 status
+      logged.length = 0;
+      globalThis.fetch = async () => new Response("rate limit exceeded for voice", { status: 429 });
+      const quotaRes = await synthesizeWithGroq(config, "Quota test message.", "diana");
+      assert.equal(quotaRes.audioBase64, null);
+      assert.equal(quotaRes.fallbackReason, "Groq voice quota reached; the browser voice is active.");
+      assert.deepEqual(logged[0].meta, {
+        status: 429,
+        voice: "diana",
+        reason: "rate limit exceeded for voice",
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+      console.error = originalConsoleError;
+    }
+  });
+
+  it("keeps a bounded 20-entry Orpheus WAV LRU cache", async () => {
+    const originalFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    const makeWav = (tag: string) => {
+      const buf = Buffer.alloc(64);
+      buf.write("RIFF", 0, "ascii");
+      buf.write("WAVE", 8, "ascii");
+      buf.write(tag.slice(0, 16), 44, "ascii");
+      return buf;
+    };
+
+    globalThis.fetch = async (_input, init) => {
+      fetchCalls += 1;
+      const body = JSON.parse(String(init?.body)) as { input: string };
+      return new Response(makeWav(body.input), {
+        status: 200,
+        headers: { "Content-Type": "audio/wav" },
+      });
+    };
+
+    try {
+      const config = readProviderConfiguration({ GROQ_API_KEY: "test-key" });
+      for (let i = 1; i <= 20; i += 1) {
+        const res = await synthesizeWithGroq(config, `cache-slot-${i}`, "diana");
+        assert.equal(res.audioMimeType, "audio/wav");
+      }
+      assert.equal(fetchCalls, 20);
+
+      // Reading slot 1 hits cache (no fetch) and promotes slot 1 to MRU
+      const hit1 = await synthesizeWithGroq(config, "cache-slot-1", "diana");
+      assert.equal(hit1.audioMimeType, "audio/wav");
+      assert.equal(fetchCalls, 20);
+
+      // Inserting slot 21 evicts LRU (slot 2), while slot 1 stays cached
+      const slot21 = await synthesizeWithGroq(config, "cache-slot-21", "diana");
+      assert.equal(slot21.audioMimeType, "audio/wav");
+      assert.equal(fetchCalls, 21);
+
+      await synthesizeWithGroq(config, "cache-slot-1", "diana");
+      assert.equal(fetchCalls, 21);
+
+      await synthesizeWithGroq(config, "cache-slot-2", "diana");
+      assert.equal(fetchCalls, 22);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("ignores placeholder CEREBRAS_API_KEY values cleanly", () => {
+    for (const placeholder of ["your_cerebras_key", "placeholder", "none", "<add-key>", "REPLACE_ME", ""]) {
+      const config = readProviderConfiguration({
+        GROQ_API_KEY: "groq-test",
+        CEREBRAS_API_KEY: placeholder,
+      });
+      assert.equal(config.cerebrasApiKey, null);
+      assert.deepEqual(config.fallbackProviders, []);
+    }
+  });
+
+  it("preserves primary Groq 429 and skips a 401-rejected Cerebras key on later turns", async () => {
+    const originalFetch = globalThis.fetch;
+    let cerebrasCalls = 0;
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("api.cerebras.ai")) {
+        cerebrasCalls += 1;
+        return new Response(
+          JSON.stringify({ error: { message: "Invalid API key" } }),
+          { status: 401, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({ error: { message: "Rate limit exceeded" } }),
+        { status: 429, headers: { "Content-Type": "application/json" } }
+      );
+    };
+
+    try {
+      const config = readProviderConfiguration({
+        GROQ_API_KEY: "test-groq",
+        CEREBRAS_API_KEY: "stale-cerebras",
+      });
+      await assert.rejects(
+        () =>
+          generateWithModelRotation({
+            kind: "turn",
+            config,
+            systemInstruction: "system",
+            initialPrompt: "prompt",
+            schemaName: "test",
+            jsonSchema: { type: "object", properties: { answer: { type: "string" } } },
+            validate,
+          }),
+        (err: unknown) =>
+          err instanceof ProviderRequestError &&
+          err.provider === "groq" &&
+          err.status === 429
+      );
+      assert.equal(cerebrasCalls, 1);
+
+      await assert.rejects(
+        () =>
+          generateWithModelRotation({
+            kind: "turn",
+            config,
+            systemInstruction: "system",
+            initialPrompt: "prompt",
+            schemaName: "test",
+            jsonSchema: { type: "object", properties: { answer: { type: "string" } } },
+            validate,
+          }),
+        (err: unknown) =>
+          err instanceof ProviderRequestError &&
+          err.provider === "groq" &&
+          err.status === 429
+      );
+      assert.equal(cerebrasCalls, 1);
     } finally {
       globalThis.fetch = originalFetch;
     }

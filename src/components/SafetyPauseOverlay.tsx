@@ -10,7 +10,6 @@ import { RESIDENTS } from "../data/residents";
 import { formatClock } from "../utils/simulationLogic";
 import { voiceAudio } from "../utils/audio";
 import { CareVoiceLogo } from "./CareVoiceLogo";
-import { SimulationNotice } from "./SimulationNotice";
 
 interface SafetyPauseOverlayProps {
   residentId: ActiveResidentId;
@@ -118,7 +117,6 @@ export function SafetyPauseOverlay({
             </div>
           </div>
         </div>
-        <SimulationNotice />
       </header>
 
       {/* Centered Out-of-Character Facilitator Card */}
@@ -152,14 +150,45 @@ export function SafetyPauseOverlay({
             </p>
 
             {isTriggeredCheck && (
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-facilitator border border-facilitator-border text-[12px] font-medium text-facilitator-accent">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isSpeakingFacilitator) {
+                    voiceAudio.stop();
+                    setIsSpeakingFacilitator(false);
+                    return;
+                  }
+                  void voiceAudio.playAudioBase64(
+                    facilitatorSpeech,
+                    residentId,
+                    2,
+                    pauseContext.audioBase64 ?? null,
+                    pauseContext.audioMimeType ?? null,
+                    (st) => {
+                      setIsSpeakingFacilitator(st.isPlaying);
+                      onDiagnosticAudioChange?.({
+                        tts: st.ttsEngine ?? (st.usingFallback ? "SpeechSynth" : "AudioClip"),
+                        ttsMs: st.ttsMs,
+                        ttsTurnId: st.ttsTurnId,
+                        ttsError: st.ttsError,
+                      });
+                    },
+                    {
+                      isFacilitator: true,
+                      speechLocale,
+                      turnId: pauseContext.turnId,
+                    }
+                  );
+                }}
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-facilitator hover:bg-primary-container/60 border border-facilitator-border text-[12px] font-medium text-facilitator-accent transition-colors cursor-pointer"
+              >
                 <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span>
                   {isSpeakingFacilitator
-                    ? "Facilitator speaking gently..."
-                    : "Simulation Facilitator Audio Check-In"}
+                    ? "Facilitator speaking gently · Tap to pause"
+                    : "Replay Facilitator Check-In"}
                 </span>
-              </div>
+              </button>
             )}
           </div>
 
@@ -195,7 +224,7 @@ export function SafetyPauseOverlay({
               type="button"
               onClick={handleExit}
               disabled={isGeneratingDebrief}
-              className="min-h-[48px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full border border-facilitator-border bg-facilitator hover:bg-[#E4EEF5] disabled:opacity-50 text-on-facilitator text-[14px] font-medium whitespace-nowrap transition-colors cursor-pointer"
+              className="min-h-[48px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full border border-facilitator-border bg-facilitator hover:bg-primary-container/60 disabled:opacity-50 text-on-facilitator text-[14px] font-medium whitespace-nowrap transition-colors cursor-pointer"
             >
               <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>

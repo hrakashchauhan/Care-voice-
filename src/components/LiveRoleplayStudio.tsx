@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
+  ArrowUpRight,
   Bookmark,
   FileText,
   Keyboard,
@@ -12,10 +13,13 @@ import {
   RotateCcw,
   Send,
   Shield,
+  Volume1,
   Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import {
+  ActiveResidentAudio,
   ActiveResidentId,
   DiagnosticAudioState,
   MoodLevel,
@@ -33,28 +37,22 @@ import {
   isNearBottom,
 } from "../utils/simulationLogic";
 import {
+  AdaptiveVadDetector,
   MicRecorderSession,
   PlaybackState,
+  VolumeState,
   getPreferredSpeechInput,
   startVoiceCapture,
   voiceAudio,
 } from "../utils/audio";
 import { createAvatarTransport } from "../lib/avatarTransport";
-import { getFiveMinuteAvatarProjections } from "../utils/costProjections";
 import { CareVoiceLogo } from "./CareVoiceLogo";
+import { MemoryPanel } from "./MemoryPanel";
+import { PolicyBasisContext, PolicyBasisModal } from "./PolicyBasisModal";
 import { ResidentAvatar } from "./ResidentAvatar";
-import { SimulationNotice } from "./SimulationNotice";
 import { SystemArchitectureModal } from "./SystemArchitectureModal";
 
-export interface ActiveResidentAudio {
-  id: string;
-  text: string;
-  moodLevel: MoodLevel;
-  audioBase64: string | null;
-  audioMimeType: string | null;
-  voiceStyleCue?: string;
-  ttsFallbackReason?: string | null;
-}
+export type { ActiveResidentAudio } from "../types/carevoice";
 
 interface LiveRoleplayStudioProps {
   residentId: ActiveResidentId;
@@ -114,17 +112,28 @@ export function LiveRoleplayStudio({
   const [desktopPanelOpen, setDesktopPanelOpen] = useState(true);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [architectureOpen, setArchitectureOpen] = useState(false);
+  const [selectedPolicy, setSelectedPolicy] = useState<PolicyBasisContext | null>(null);
   const interruptedResidentRef = useRef(false);
   const [activeTab, setActiveTab] = useState<"transcript" | "memory" | "inspector">(
     "transcript"
   );
   const closeArchitecture = useCallback(() => setArchitectureOpen(false), []);
+  const closePolicyModal = useCallback(() => setSelectedPolicy(null), []);
   const [draft, setDraft] = useState("");
+  const [interimText, setInterimText] = useState("");
+  const [lastDeliveryNote, setLastDeliveryNote] = useState<string>(
+    "Awaiting your first turn"
+  );
   const [isRecording, setIsRecording] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [quietMicHint, setQuietMicHint] = useState(false);
   const [autoListen, setAutoListen] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [micBlocked, setMicBlocked] = useState(false);
   const [shortTapHint, setShortTapHint] = useState<string | null>(null);
+  const [volumeState, setVolumeState] = useState<VolumeState>(() =>
+    voiceAudio.getVolumeState()
+  );
   const [playback, setPlayback] = useState<PlaybackState>({
     isPlaying: false,
     progress: 0,
@@ -153,7 +162,9 @@ export function LiveRoleplayStudio({
   const textInputRef = useRef<HTMLTextAreaElement | null>(null);
   const lastSpokenIdRef = useRef<string | null>(null);
   const autoListenRef = useRef(false);
-  const voiceActivityRef = useRef({ heard: false, lastVoiceAt: 0 });
+  const vadRef = useRef<AdaptiveVadDetector>(new AdaptiveVadDetector());
+  const peakMicLevelRef = useRef(0);
+  const lastMeterUpdateRef = useRef(0);
   const wasPlayingRef = useRef(false);
   const autoRearmTimerRef = useRef<number | null>(null);
 
@@ -166,7 +177,6 @@ export function LiveRoleplayStudio({
     .filter((turn) => turn.speaker === "resident" && turn.telemetry)
     .slice(-5)
     .reverse();
-  const avatarProjections = getFiveMinuteAvatarProjections();
 
   const portraitSrc =
     resident.portraitsByLevel?.[evaluator.moodLevel] || resident.avatar;
@@ -188,7 +198,11 @@ export function LiveRoleplayStudio({
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape" && !document.getElementById("architecture-title")) {
+      if (
+        ev.key === "Escape" &&
+        !document.getElementById("architecture-title") &&
+        !document.getElementById("policy-basis-title")
+      ) {
         setMobileSheetOpen(false);
       }
     };
@@ -241,15 +255,28 @@ export function LiveRoleplayStudio({
       activeResidentAudio.moodLevel,
       activeResidentAudio.audioBase64,
       activeResidentAudio.audioMimeType,
-      (next) => setPlayback((current) => ({ ...current, ...next, voiceName: next.voiceName ?? current.voiceName, voiceGender: next.voiceGender ?? current.voiceGender })),
+      (next) =>
+        setPlayback((current) => ({
+          ...current,
+          ...next,
+          voiceName: next.voiceName === undefined ? current.voiceName : next.voiceName,
+          voiceGender: next.voiceGender === undefined ? current.voiceGender : next.voiceGender,
+        })),
       {
         turnId: activeResidentAudio.id,
         ttsEngine,
         speechLocale,
         ttsError: activeResidentAudio.ttsFallbackReason ?? undefined,
+        resolvedVoiceId: activeResidentAudio.resolvedVoiceId,
+        voiceGender: activeResidentAudio.voiceGender,
       }
     );
   }, [activeResidentAudio, residentId, speechLocale, ttsEngine]);
+
+  useEffect(() => {
+    setVolumeState(voiceAudio.getVolumeState());
+    return voiceAudio.subscribeVolume((next) => setVolumeState(next));
+  }, []);
 
   useEffect(() => {
     onDiagnosticAudioChange?.({
@@ -269,13 +296,42 @@ export function LiveRoleplayStudio({
     autoListenRef.current = autoListen;
   }, [autoListen]);
 
-  useEffect(() => voiceAudio.subscribeAmplitude((amplitude) => {
-    if (!autoListenRef.current || !recorderRef.current) return;
-    if (amplitude > 0.075) {
-      voiceActivityRef.current.heard = true;
-      voiceActivityRef.current.lastVoiceAt = Date.now();
+  useEffect(
+    () =>
+      voiceAudio.subscribeRawAmplitude((amplitude) => {
+        if (!recorderRef.current) return;
+        if (autoListenRef.current) {
+          vadRef.current.processAmplitude(amplitude, Date.now());
+        }
+        if (amplitude > peakMicLevelRef.current) {
+          peakMicLevelRef.current = amplitude;
+        }
+        if (amplitude >= 0.015) {
+          setQuietMicHint(false);
+        }
+        const now = performance.now();
+        if (now - lastMeterUpdateRef.current >= 70 || amplitude === 0) {
+          lastMeterUpdateRef.current = now;
+          setMicLevel(amplitude);
+        }
+      }),
+    []
+  );
+
+  useEffect(() => {
+    if (!isRecording) {
+      setMicLevel(0);
+      setQuietMicHint(false);
+      peakMicLevelRef.current = 0;
+      return;
     }
-  }), []);
+    const timer = window.setTimeout(() => {
+      if (recorderRef.current && peakMicLevelRef.current < 0.015 && !vadRef.current.heard) {
+        setQuietMicHint(true);
+      }
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [isRecording]);
 
   // Cleanup audio & mic recorder on unmount
   useEffect(() => {
@@ -288,6 +344,9 @@ export function LiveRoleplayStudio({
       if (shortTapTimerRef.current !== null) {
         window.clearTimeout(shortTapTimerRef.current);
       }
+      if (autoRearmTimerRef.current !== null) {
+        window.clearTimeout(autoRearmTimerRef.current);
+      }
       recorderRef.current?.cancel();
     };
   }, []);
@@ -295,10 +354,15 @@ export function LiveRoleplayStudio({
   useEffect(() => {
     if (inputMode === "text") {
       setAutoListen(false);
+      if (autoRearmTimerRef.current !== null) {
+        window.clearTimeout(autoRearmTimerRef.current);
+        autoRearmTimerRef.current = null;
+      }
       recorderRef.current?.cancel();
       recorderRef.current = null;
       setIsRecording(false);
       setRecordingSeconds(0);
+      setInterimText("");
       setMicBlocked(false);
       setShortTapHint(null);
       textInputRef.current?.focus();
@@ -322,9 +386,10 @@ export function LiveRoleplayStudio({
     const id = ++captureId.current;
     onDismissError();
     setShortTapHint(null);
+    setInterimText("");
     interruptedResidentRef.current = playback.isPlaying;
     voiceAudio.stop();
-    setPlayback((p) => ({ ...p, isPlaying: false }));
+    setPlayback((p) => ({ ...p, isPlaying: false, activeTurnId: null }));
     setMicBlocked(false);
     setRecordingSeconds(0);
     onDiagnosticAudioChange?.({
@@ -333,13 +398,23 @@ export function LiveRoleplayStudio({
     });
 
     try {
-      const session = await startVoiceCapture(speechLocale);
+      const session = await startVoiceCapture(speechLocale, {
+        onInterimText: (text) => {
+          setInterimText(text);
+          if (text.trim()) {
+            vadRef.current.markSpeechHeard(Date.now());
+            setQuietMicHint(false);
+          }
+        },
+      });
       if (id !== captureId.current) {
         session.cancel();
         return false;
       }
       recorderRef.current = session;
-      voiceActivityRef.current = { heard: false, lastVoiceAt: Date.now() };
+      vadRef.current.reset(Date.now());
+      peakMicLevelRef.current = 0;
+      setQuietMicHint(false);
       setIsRecording(true);
       onDiagnosticAudioChange?.({ mic: "Ready" });
       if (recordingTimerRef.current !== null) {
@@ -353,6 +428,7 @@ export function LiveRoleplayStudio({
       if (id !== captureId.current) return false;
       setMicBlocked(true);
       setIsRecording(false);
+      setInterimText("");
       onDiagnosticAudioChange?.({ mic: "Blocked" });
       return false;
     } finally {
@@ -378,6 +454,7 @@ export function LiveRoleplayStudio({
     }
     setIsRecording(false);
     setRecordingSeconds(0);
+    setInterimText("");
 
     if (!session) return;
     const recorded = await session.stop().catch(() => null);
@@ -387,32 +464,85 @@ export function LiveRoleplayStudio({
       return;
     }
     if (recorded.tooShort) {
-      showShortTapHint();
+      if (autoListenRef.current && !isThinking && !isGeneratingDebrief && inputMode === "voice") {
+        if (autoRearmTimerRef.current !== null) {
+          window.clearTimeout(autoRearmTimerRef.current);
+        }
+        autoRearmTimerRef.current = window.setTimeout(() => {
+          if (autoListenRef.current && !recorderRef.current && !capturePending.current) {
+            void startRecording();
+          }
+        }, 350);
+      } else {
+        showShortTapHint();
+      }
       return;
     }
-    const wordCount = recorded.fallbackText?.trim().split(/\s+/).filter(Boolean).length ?? 0;
-    const speechMetrics = { durationMs: Math.round(recorded.durationMs), wordCount, wordsPerMinute: recorded.durationMs > 0 ? Math.round(wordCount * 60000 / recorded.durationMs) : 0, interruptedResident: interruptedResidentRef.current };
+    const fallbackText = recorded.fallbackText?.trim() || undefined;
+    const wordCount = fallbackText?.split(/\s+/).filter(Boolean).length ?? 0;
+    const wordsPerMinute =
+      recorded.durationMs > 0 && wordCount > 0
+        ? Math.round((wordCount * 60000) / recorded.durationMs)
+        : 0;
+    const speechMetrics = {
+      durationMs: Math.round(recorded.durationMs),
+      wordCount,
+      wordsPerMinute,
+      interruptedResident: interruptedResidentRef.current,
+    };
+    const deliveryCadence =
+      wordsPerMinute > 0
+        ? `${wordsPerMinute} WPM · ${
+            interruptedResidentRef.current
+              ? "Interrupted resident"
+              : wordsPerMinute > 165
+              ? "Brisk pace"
+              : "Unhurried pace, no interruption"
+          }`
+        : interruptedResidentRef.current
+        ? "Voice turn · Interrupted resident"
+        : "Voice turn · Audio captured";
     interruptedResidentRef.current = false;
+
     if (recorded.audioBase64) {
+      const studentAudioId = `student-audio-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      voiceAudio.cacheStudentClip(studentAudioId, recorded.audioBase64, recorded.mimeType);
+      setLastDeliveryNote(deliveryCadence);
       onDiagnosticAudioChange?.({ mic: "Ready", stt: "Audio" });
       onSendTurn({
         audioBase64: recorded.audioBase64,
         mimeType: recorded.mimeType,
+        fallbackText,
+        sttMs: recorded.sttMs,
+        studentAudioId,
         speechMetrics,
       });
       return;
     }
-    if (recorded.fallbackText?.trim()) {
+    if (fallbackText) {
+      setLastDeliveryNote(deliveryCadence);
       onDiagnosticAudioChange?.({ mic: "Ready", stt: "WebSpeech" });
-      onSendTurn({ fallbackText: recorded.fallbackText.trim(), sttMs: recorded.sttMs, speechMetrics });
+      onSendTurn({ fallbackText, sttMs: recorded.sttMs, speechMetrics });
       return;
     }
     setMicBlocked(true);
     onDiagnosticAudioChange?.({ mic: "Blocked" });
-  }, [onSendTurn, showShortTapHint, onDiagnosticAudioChange]);
+  }, [
+    onSendTurn,
+    showShortTapHint,
+    onDiagnosticAudioChange,
+    isThinking,
+    isGeneratingDebrief,
+    inputMode,
+    startRecording,
+  ]);
 
   const cancelCurrentCapture = useCallback(() => {
     captureId.current++;
+    if (autoRearmTimerRef.current !== null) {
+      window.clearTimeout(autoRearmTimerRef.current);
+      autoRearmTimerRef.current = null;
+    }
     recorderRef.current?.cancel();
     recorderRef.current = null;
     if (recordingTimerRef.current !== null) {
@@ -421,26 +551,38 @@ export function LiveRoleplayStudio({
     }
     setIsRecording(false);
     setRecordingSeconds(0);
+    setInterimText("");
   }, []);
 
   useEffect(() => {
     if (!autoListen || !isRecording) return;
     const timer = window.setInterval(() => {
-      const activity = voiceActivityRef.current;
-      if (activity.heard && Date.now() - activity.lastVoiceAt >= 1400) void stopRecording();
+      const vad = vadRef.current;
+      if (vad.heard && Date.now() - vad.lastVoiceAt >= 1600) {
+        void stopRecording();
+      }
     }, 180);
     return () => window.clearInterval(timer);
   }, [autoListen, isRecording, stopRecording]);
 
   useEffect(() => {
-    if (wasPlayingRef.current && !playback.isPlaying && autoListen && !isThinking && !isGeneratingDebrief) {
+    if (
+      wasPlayingRef.current &&
+      !playback.isPlaying &&
+      autoListen &&
+      !isThinking &&
+      !isGeneratingDebrief &&
+      inputMode === "voice"
+    ) {
       if (autoRearmTimerRef.current !== null) window.clearTimeout(autoRearmTimerRef.current);
       autoRearmTimerRef.current = window.setTimeout(() => {
-        if (autoListenRef.current && !recorderRef.current && !capturePending.current) void startRecording();
+        if (autoListenRef.current && !recorderRef.current && !capturePending.current) {
+          void startRecording();
+        }
       }, 450);
     }
     wasPlayingRef.current = playback.isPlaying;
-  }, [playback.isPlaying, autoListen, isThinking, isGeneratingDebrief, startRecording]);
+  }, [playback.isPlaying, autoListen, isThinking, isGeneratingDebrief, inputMode, startRecording]);
 
   const handleEndSessionClick = useCallback(() => {
     setAutoListen(false);
@@ -463,6 +605,7 @@ export function LiveRoleplayStudio({
 
   const handleMicPointerDown = () => {
     if (isThinking || isGeneratingDebrief) return;
+    voiceAudio.unlockAudioContext();
     handledByPointerRef.current = true;
     if (!isRecording) {
       pointerDownAtRef.current = performance.now();
@@ -485,6 +628,7 @@ export function LiveRoleplayStudio({
   };
 
   const handleMicClick = () => {
+    voiceAudio.unlockAudioContext();
     if (handledByPointerRef.current) {
       handledByPointerRef.current = false;
       return;
@@ -560,6 +704,7 @@ export function LiveRoleplayStudio({
     if (textInputRef.current) {
       textInputRef.current.style.height = "auto";
     }
+    setLastDeliveryNote("Text composer turn");
     onDiagnosticAudioChange?.({ stt: "Text" });
     onSendTurn({ fallbackText: trimmed });
   };
@@ -569,28 +714,42 @@ export function LiveRoleplayStudio({
     submitDraft();
   };
 
+  const latestResidentAudioId =
+    latestResidentTurn?.id || activeResidentAudio?.id || undefined;
+  const isLatestResidentPlaying =
+    playback.isPlaying &&
+    (!playback.activeTurnId || playback.activeTurnId === latestResidentAudioId);
+
   const handleReplayAudio = () => {
+    voiceAudio.unlockAudioContext();
     if (capturePending.current || recorderRef.current || isThinking) return;
     const lineToSpeak = latestResidentTurn?.text || openingLine;
     if (!lineToSpeak) return;
-    if (playback.isPlaying) {
+    if (isLatestResidentPlaying) {
       voiceAudio.stop();
-      setPlayback((p) => ({ ...p, isPlaying: false }));
+      setPlayback((p) => ({ ...p, isPlaying: false, activeTurnId: null }));
     } else {
-      const turnIdToReplay =
-        latestResidentTurn?.id || activeResidentAudio?.id || undefined;
+      const turnIdToReplay = latestResidentAudioId;
       if (turnIdToReplay) {
         void voiceAudio.replayTurnAudio(
           turnIdToReplay,
           lineToSpeak,
           residentId,
           evaluator.moodLevel,
-          (next) => setPlayback((current) => ({ ...current, ...next, voiceName: next.voiceName ?? current.voiceName, voiceGender: next.voiceGender ?? current.voiceGender })),
+          (next) =>
+            setPlayback((current) => ({
+              ...current,
+              ...next,
+              voiceName: next.voiceName === undefined ? current.voiceName : next.voiceName,
+              voiceGender: next.voiceGender === undefined ? current.voiceGender : next.voiceGender,
+            })),
           {
             voiceStyleCue:
               latestResidentTurn?.voiceStyleCue || openingVoiceStyleCue,
             ttsEngine,
             speechLocale,
+            resolvedVoiceId: activeResidentAudio?.resolvedVoiceId,
+            voiceGender: activeResidentAudio?.voiceGender,
           }
         );
       } else {
@@ -598,7 +757,13 @@ export function LiveRoleplayStudio({
           lineToSpeak,
           residentId,
           evaluator.moodLevel,
-          (next) => setPlayback((current) => ({ ...current, ...next, voiceName: next.voiceName ?? current.voiceName, voiceGender: next.voiceGender ?? current.voiceGender })),
+          (next) =>
+            setPlayback((current) => ({
+              ...current,
+              ...next,
+              voiceName: next.voiceName === undefined ? current.voiceName : next.voiceName,
+              voiceGender: next.voiceGender === undefined ? current.voiceGender : next.voiceGender,
+            })),
           openingVoiceStyleCue,
           { ttsEngine, speechLocale }
         );
@@ -606,12 +771,71 @@ export function LiveRoleplayStudio({
     }
   };
 
-  const handleReadStudentTurn = (text: string) => {
-    voiceAudio.stop();
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = speechLocale;
-    window.speechSynthesis.speak(utterance);
+  const handleReplayStudentTurn = (turn: TranscriptTurn) => {
+    if (capturePending.current || recorderRef.current || isThinking) return;
+    if (playback.isPlaying && playback.activeTurnId === turn.id) {
+      voiceAudio.stop();
+      setPlayback((p) => ({ ...p, isPlaying: false, activeTurnId: null }));
+      return;
+    }
+    void voiceAudio.replayStudentTurn(turn.studentAudioId, turn.text, {
+      locale: speechLocale,
+      onState: (next) =>
+        setPlayback((current) => ({
+          ...current,
+          ...next,
+          activeTurnId: next.isPlaying ? turn.id : null,
+          voiceName: next.voiceName === undefined ? current.voiceName : next.voiceName,
+          voiceGender: next.voiceGender === undefined ? current.voiceGender : next.voiceGender,
+        })),
+    });
+  };
+
+  const handleReplayResidentTurn = (turn: TranscriptTurn) => {
+    if (capturePending.current || recorderRef.current || isThinking) return;
+    if (playback.isPlaying && playback.activeTurnId === turn.id) {
+      voiceAudio.stop();
+      setPlayback((p) => ({ ...p, isPlaying: false, activeTurnId: null }));
+      return;
+    }
+    void voiceAudio.replayTurnAudio(
+      turn.id,
+      turn.text,
+      residentId,
+      turn.moodLevel,
+      (next) =>
+        setPlayback((current) => ({
+          ...current,
+          ...next,
+          voiceName: next.voiceName === undefined ? current.voiceName : next.voiceName,
+          voiceGender: next.voiceGender === undefined ? current.voiceGender : next.voiceGender,
+        })),
+      {
+        voiceStyleCue: turn.voiceStyleCue,
+        isFacilitator: turn.isFacilitator,
+        ttsEngine,
+        speechLocale,
+      }
+    );
+  };
+
+  const handleToggleMute = () => {
+    if (volumeState.muted) {
+      voiceAudio.setMuted(false);
+      if (volumeState.volume === 0) {
+        voiceAudio.setVolume(0.8);
+      }
+    } else {
+      voiceAudio.setMuted(true);
+    }
+  };
+
+  const handleVolumeChange = (percent: number) => {
+    const clamped = Math.max(0, Math.min(100, percent)) / 100;
+    if (clamped > 0 && volumeState.muted) {
+      voiceAudio.setMuted(false);
+    }
+    voiceAudio.setVolume(clamped);
   };
 
   const handleSwitchToVoice = () => {
@@ -754,6 +978,51 @@ export function LiveRoleplayStudio({
   const activeStep =
     ladderSteps.find((s) => s.level === evaluator.moodLevel) || ladderSteps[1];
 
+  const activeVoiceGender =
+    playback.voiceGender ??
+    activeResidentAudio?.voiceGender ??
+    (isArthur ? "male" : "female");
+  const activeVoiceGenderLabel = activeVoiceGender === "male" ? "Male" : "Female";
+  const resolvedFallbackVoiceId =
+    activeResidentAudio?.resolvedVoiceId || (isArthur ? "daniel" : "diana");
+  const formattedResolvedVoiceId = `${resolvedFallbackVoiceId[0].toUpperCase()}${resolvedFallbackVoiceId.slice(1)}`;
+  const isBrowserFallbackActive =
+    playback.usingFallback ||
+    Boolean(playback.ttsError) ||
+    Boolean(activeResidentAudio && !activeResidentAudio.audioBase64);
+  const activeVoiceName = isBrowserFallbackActive
+    ? playback.voiceName && playback.voiceName.endsWith("(Browser)")
+      ? playback.voiceName
+      : playback.voiceName &&
+        !playback.voiceName.startsWith("Browser Voice") &&
+        !playback.voiceName.startsWith("Browser Fallback") &&
+        !playback.voiceName.startsWith("Groq Orpheus") &&
+        !playback.voiceName.endsWith("(Orpheus WAV)")
+      ? `${playback.voiceName} (Browser)`
+      : `Browser Fallback · ${activeVoiceGenderLabel}`
+    : playback.voiceName && playback.voiceName.endsWith("(Orpheus WAV)")
+    ? playback.voiceName
+    : `${formattedResolvedVoiceId} (Orpheus WAV)`;
+
+  const effectiveToneCadence =
+    evaluator.turnCount === 0
+      ? evaluator.toneNote
+      : evaluator.toneNote &&
+        evaluator.toneNote.trim().toLowerCase() !==
+          evaluator.lastImpact.trim().toLowerCase()
+      ? evaluator.toneNote
+      : lastDeliveryNote;
+
+  const VolumeIcon =
+    volumeState.muted || volumeState.volume === 0
+      ? VolumeX
+      : volumeState.volume < 0.5
+      ? Volume1
+      : Volume2;
+  const volumePercent = volumeState.muted
+    ? 0
+    : Math.round(volumeState.volume * 100);
+
   const renderPanelContent = (
     feedRef: React.RefObject<HTMLDivElement | null>,
     endRef: React.RefObject<HTMLDivElement | null>,
@@ -804,11 +1073,16 @@ export function LiveRoleplayStudio({
       </div>
 
       {activeTab === "memory" ? (
-        <section className="flex-1 min-h-0 overflow-y-auto rounded-xl bg-surface-recessed border border-outline-recessed p-4" aria-label="What Margaret Remembers This Visit">
-          <h3 className="font-semibold text-on-surface">What {resident.name} Remembers This Visit</h3>
-          {evaluator.memoryFacts.length === 0 ? <p className="mt-3 text-sm text-on-surface-variant">Nothing stored yet - introduce yourself or offer a comfort step to test {resident.name}'s memory.</p> : <div className="mt-3 flex flex-wrap gap-2">{evaluator.memoryFacts.map((fact, index) => <span key={`${fact.text}-${index}`} className={`rounded-full border px-3 py-1.5 text-xs ${latestRecalledTurn?.memoryCheckLabel === fact.text ? "border-success/50 bg-success-container/50 shadow-[0_0_12px_rgba(65,145,130,.18)]" : "border-outline bg-surface-container"}`} title={latestRecalledTurn?.memoryCheckLabel === fact.text ? `? Recalled on Turn ${latestRecallTurnNumber}` : undefined}>{fact.type === "comfort" ? "Comfort Offered" : fact.type === "student" ? "Student Detail" : "Resident Concern"}: {fact.text}{latestRecalledTurn?.memoryCheckLabel === fact.text ? ` · ? Recalled on Turn ${latestRecallTurnNumber}` : ""}</span>)}</div>}
-          <p className="mt-5 text-[11px] text-on-surface-variant">Saved locally in this browser only · Fictional practice</p>
-        </section>
+        <MemoryPanel
+          residentName={resident.name}
+          memoryFacts={evaluator.memoryFacts}
+          recalledFactText={
+            latestRecalledTurn?.memoryCheckLabel ?? evaluator.recalledToast
+          }
+          recalledTurnNumber={
+            latestRecallTurnNumber > 0 ? latestRecallTurnNumber : undefined
+          }
+        />
       ) : activeTab === "transcript" ? (
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
           <div
@@ -835,6 +1109,8 @@ export function LiveRoleplayStudio({
             ) : (
               transcript.map((turn, idx) => {
                 const isLatest = idx === transcript.length - 1;
+                const isTurnPlaying =
+                  playback.isPlaying && playback.activeTurnId === turn.id;
                 if (turn.speaker === "student") {
                   return (
                     <div
@@ -847,10 +1123,29 @@ export function LiveRoleplayStudio({
                             {turn.text}
                           </p>
                         </div>
-                        <span className="text-[11px] text-on-surface-variant tabular-nums">
-                          You · {turn.timestamp}
-                        </span>
-                        <button type="button" onClick={() => handleReadStudentTurn(turn.text)} className="text-[11px] text-primary underline underline-offset-2" aria-label="Read back your turn">Read back</button>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] text-on-surface-variant tabular-nums">
+                            You · {turn.timestamp}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleReplayStudentTurn(turn)}
+                            disabled={isRecording || isThinking}
+                            aria-label={
+                              isTurnPlaying
+                                ? "Pause your recorded turn"
+                                : "Replay your turn"
+                            }
+                            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary-container/60 disabled:opacity-50 transition-colors cursor-pointer"
+                          >
+                            {isTurnPlaying ? (
+                              <Pause className="w-3 h-3" aria-hidden="true" />
+                            ) : (
+                              <Volume2 className="w-3 h-3" aria-hidden="true" />
+                            )}
+                            <span>{isTurnPlaying ? "Playing" : "Replay"}</span>
+                          </button>
+                        </div>
                       </div>
                       <div
                         className="w-7 h-7 rounded-full bg-primary text-on-primary flex items-center justify-center shrink-0 mb-5 text-[11px] font-medium"
@@ -894,9 +1189,29 @@ export function LiveRoleplayStudio({
                           {turn.text}
                         </p>
                       </div>
-                      <span className="text-[11px] text-on-surface-variant tabular-nums">
-                        {resident.name} · {turn.timestamp}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] text-on-surface-variant tabular-nums">
+                          {resident.name} · {turn.timestamp}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleReplayResidentTurn(turn)}
+                          disabled={isRecording || isThinking}
+                          aria-label={
+                            isTurnPlaying
+                              ? `Pause ${resident.name}'s turn`
+                              : `Replay ${resident.name}'s turn`
+                          }
+                          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary-container/60 disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          {isTurnPlaying ? (
+                            <Pause className="w-3 h-3" aria-hidden="true" />
+                          ) : (
+                            <Volume2 className="w-3 h-3" aria-hidden="true" />
+                          )}
+                          <span>{isTurnPlaying ? "Playing" : "Replay"}</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -997,7 +1312,7 @@ export function LiveRoleplayStudio({
               </div>
             </div>
 
-            {/* 2. Detected Student Tone */}
+            {/* 2. Detected Student Tone & Cadence */}
             <div className="flex flex-col gap-1 p-3 rounded-[14px] bg-surface-recessed border border-outline-recessed">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[12px] text-on-surface-variant">
@@ -1016,7 +1331,7 @@ export function LiveRoleplayStudio({
                 </span>
               </div>
               <p className="text-[12.5px] leading-[18px] text-on-surface-variant">
-                {evaluator.toneNote}
+                {effectiveToneCadence}
               </p>
             </div>
 
@@ -1026,22 +1341,13 @@ export function LiveRoleplayStudio({
                 <span className="text-[12px] text-on-surface-variant">
                   What {resident.name} Remembers
                 </span>
-                <div className="flex items-center gap-2 text-[11px] text-on-surface-variant">
-                  <span className="inline-flex items-center gap-1">
-                    <span
-                      className="w-1.5 h-1.5 rounded-full bg-warning"
-                      aria-hidden="true"
-                    />
-                    Comfort
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span
-                      className="w-1.5 h-1.5 rounded-full bg-[#C26356]"
-                      aria-hidden="true"
-                    />
-                    Concern
-                  </span>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("memory")}
+                  className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                >
+                  Memory ({evaluator.memoryFacts.length}) →
+                </button>
               </div>
               <div className="flex flex-col gap-1.5">
                 {evaluator.memoryFacts.length === 0 ? (
@@ -1049,7 +1355,7 @@ export function LiveRoleplayStudio({
                     No personal comfort cues captured yet — promises and personal details shared during dialogue will appear here.
                   </p>
                 ) : (
-                  evaluator.memoryFacts.map((fact, i) => (
+                  evaluator.memoryFacts.slice(-3).map((fact, i) => (
                     <div
                       key={`${fact.text}-${i}`}
                       className="flex items-center gap-2 px-2.5 py-1.5 rounded-[10px] bg-surface border border-outline-recessed text-[12px] font-medium text-on-surface"
@@ -1058,6 +1364,8 @@ export function LiveRoleplayStudio({
                         className={`w-2 h-2 rounded-full shrink-0 ${
                           fact.type === "concern"
                             ? "bg-[#C26356]"
+                            : fact.type === "student"
+                            ? "bg-primary"
                             : "bg-warning"
                         }`}
                         aria-hidden="true"
@@ -1096,6 +1404,7 @@ export function LiveRoleplayStudio({
               </span>
             </div>
 
+            {/* 5. LLMOps Observability & Balanced Latency Waterfall */}
             <section className="flex flex-col gap-2 p-3 rounded-[14px] bg-surface-recessed border border-outline-recessed" aria-label="LLMOps observability">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-medium uppercase tracking-[0.05em] text-on-surface-variant">LLMOps · recent turns</span>
@@ -1106,15 +1415,22 @@ export function LiveRoleplayStudio({
               ) : telemetryTurns.map((turn) => {
                 const telemetry = turn.telemetry!;
                 const { sttMs, ragMs, llmMs, ttsMs, totalReplyMs } = telemetry.metrics;
+                const networkMs =
+                  typeof telemetry.metrics.networkMs === "number"
+                    ? Math.max(0, telemetry.metrics.networkMs)
+                    : Math.max(0, totalReplyMs - (sttMs + ragMs + llmMs + ttsMs));
                 const latencyStages = [
                   { label: "STT", value: sttMs, color: "bg-primary" },
                   { label: "RAG", value: ragMs, color: "bg-success" },
                   { label: "LLM", value: llmMs, color: "bg-warning" },
                   { label: "TTS", value: ttsMs, color: "bg-facilitator-accent" },
+                  { label: "Net", value: networkMs, color: "bg-outline-variant" },
                 ];
-                const stageTotalMs = latencyStages.reduce((sum, stage) => sum + stage.value, 0);
-                const waterfallScaleMs = Math.max(totalReplyMs, stageTotalMs, 1);
-                const unmeasuredMs = Math.max(0, totalReplyMs - stageTotalMs);
+                const balancedTotalMs = Math.max(
+                  totalReplyMs,
+                  sttMs + ragMs + llmMs + ttsMs + networkMs
+                );
+                const waterfallScaleMs = Math.max(balancedTotalMs, 1);
                 return (
                   <div key={turn.id} className="rounded-xl border border-outline-recessed bg-surface-container p-2.5">
                     <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -1126,7 +1442,7 @@ export function LiveRoleplayStudio({
                     <div
                       className="mt-2 flex h-2 overflow-hidden rounded-full bg-surface-recessed"
                       role="img"
-                      aria-label={`Latency waterfall: speech recognition ${sttMs}ms, policy retrieval ${ragMs}ms, model ${llmMs}ms, speech generation ${ttsMs}ms, total ${totalReplyMs}ms`}
+                      aria-label={`Latency waterfall: speech recognition ${sttMs}ms, policy retrieval ${ragMs}ms, model ${llmMs}ms, speech generation ${ttsMs}ms, network ${networkMs}ms, total ${balancedTotalMs}ms`}
                     >
                       {latencyStages.map((stage) => (
                         <span
@@ -1136,24 +1452,36 @@ export function LiveRoleplayStudio({
                           title={`${stage.label} ${stage.value}ms`}
                         />
                       ))}
-                      {unmeasuredMs > 0 && (
-                        <span
-                          className="h-full bg-outline-variant"
-                          style={{ width: `${(unmeasuredMs / waterfallScaleMs) * 100}%` }}
-                          title={`${unmeasuredMs}ms remaining request time`}
-                        />
-                      )}
                     </div>
                     <div className="mt-1.5 grid grid-cols-3 gap-x-2 gap-y-1 text-[11px] text-on-surface-variant tabular-nums">
-                      <span>STT {sttMs}</span><span>RAG {ragMs}</span><span>LLM {llmMs}</span>
-                      <span>TTS {ttsMs}</span><span className="col-span-2 font-semibold text-on-surface">Total {totalReplyMs}</span>
+                      <span>STT {sttMs}</span>
+                      <span>RAG {ragMs}</span>
+                      <span>LLM {llmMs}</span>
+                      <span>TTS {ttsMs}</span>
+                      <span>Net {networkMs}</span>
+                      <span className="font-semibold text-on-surface">Total {balancedTotalMs}</span>
                     </div>
                     {telemetry.policyClauses.length > 0 && (
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         {telemetry.policyClauses.map((clause) => (
-                          <span key={clause.id} className="rounded-full bg-primary-container px-2 py-0.5 text-[10px] font-medium text-primary" title={clause.title}>
-                            [Policy {clause.id}]
-                          </span>
+                          <button
+                            key={clause.id}
+                            type="button"
+                            onClick={() =>
+                              setSelectedPolicy({
+                                id: clause.id,
+                                title: clause.title,
+                                pillar: clause.pillar,
+                                score: clause.score,
+                                scoring_basis: clause.scoringBasis,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-full bg-primary-container hover:bg-primary/15 border border-primary/20 px-2.5 py-0.5 text-[10px] font-medium text-primary transition-colors cursor-pointer"
+                            title={`Inspect Policy ${clause.id}: ${clause.title}`}
+                          >
+                            <span>Policy {clause.id}</span>
+                            <ArrowUpRight className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                          </button>
                         ))}
                       </div>
                     )}
@@ -1162,35 +1490,45 @@ export function LiveRoleplayStudio({
               })}
             </section>
 
-            <section className="flex flex-col gap-2 p-3 rounded-[14px] bg-surface-recessed border border-outline-recessed" aria-label="Five-minute avatar cost comparison">
-              <p className="text-xs text-on-surface">Voice: {playback.voiceName ?? "Awaiting browser voice"} · {playback.voiceGender === "male" ? "Male" : "Female"}</p>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-medium uppercase tracking-[0.05em] text-on-surface-variant">Avatar cost · 5 minutes</span>
-                <span className="text-xs font-semibold tabular-nums text-success">$0.00 prototype</span>
+            {/* 6. Active Voice Identity & System Architecture & Cost Card */}
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-1 px-3 py-2.5 rounded-[14px] bg-surface-recessed border border-outline-recessed">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] text-on-surface-variant shrink-0">
+                    Active Voice
+                  </span>
+                  <span className="text-[12px] font-medium text-on-surface text-right truncate">
+                    {isBrowserFallbackActive ? activeVoiceName : `${activeVoiceName} (${activeVoiceGenderLabel})`}
+                  </span>
+                </div>
+                {playback.ttsError && (
+                  <p className="text-[11px] leading-[16px] text-on-surface-variant">
+                    {playback.ttsError}
+                  </p>
+                )}
               </div>
-              <p className="text-[11px] leading-4 text-on-surface-variant">Current portraits and local audio add no avatar-service fee. Hosted dialogue may use free-tier quota.</p>
-              {avatarProjections.map((projection) => (
-                <a
-                  key={projection.provider}
-                  href={projection.sourceUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-start justify-between gap-2 rounded-lg border border-outline-recessed bg-surface-container px-2.5 py-2 hover:border-primary/40"
-                >
-                  <span className="min-w-0">
-                    <span className="block text-[11px] font-medium text-on-surface">{projection.provider}</span>
-                    <span className="block text-[10px] leading-4 text-on-surface-variant">{projection.basis}</span>
-                  </span>
-                  <span className="shrink-0 text-xs font-semibold tabular-nums text-on-surface">
-                    {projection.fiveMinuteUsd === null ? "Quote" : `$${projection.fiveMinuteUsd.toFixed(2)}`}
-                  </span>
-                </a>
-              ))}
-              <p className="text-[10px] leading-4 text-on-surface-variant">$0.00 prototype avatar spend on eligible free tiers. Production scenarios are illustrative, exclude model and transcription costs, and are not vendor quotes.</p>
-              <button type="button" onClick={() => setArchitectureOpen(true)} className="min-h-10 rounded-lg border border-outline bg-surface-container px-3 text-xs font-semibold text-primary hover:bg-primary-container">
-                System Architecture
+
+              <button
+                type="button"
+                onClick={() => setArchitectureOpen(true)}
+                className="w-full text-left p-3 rounded-[14px] bg-surface-recessed hover:bg-primary-container/60 border border-outline-recessed hover:border-primary/30 transition-colors cursor-pointer flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[12.5px] font-semibold text-on-surface">
+                      System Architecture &amp; Cost
+                    </span>
+                    <span className="rounded-full border border-success/30 bg-success-container px-2 py-0.5 text-[10px] font-semibold tabular-nums text-on-success-container">
+                      $0.00 prototype
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-on-surface-variant truncate">
+                    Stack flow &amp; 5-min hosted avatar vendor projections
+                  </p>
+                </div>
+                <ArrowUpRight className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
               </button>
-            </section>
+            </div>
           </div>
 
           <div className="px-3.5 py-2 rounded-[12px] bg-surface-recessed/75 border border-outline-recessed text-center text-[12px] text-on-surface-variant tabular-nums shrink-0 flex flex-col gap-0.5">
@@ -1253,7 +1591,7 @@ export function LiveRoleplayStudio({
     <div className="studio-page h-[100dvh] min-h-0 overflow-hidden flex flex-col carevoice-canvas">
       {/* Top Bar */}
       <header className="w-full border-b border-outline bg-surface-container sticky top-0 z-30 shrink-0">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-3">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-1.5 sm:gap-3">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
@@ -1287,12 +1625,12 @@ export function LiveRoleplayStudio({
               <span>{formatClock(elapsedSeconds)}</span>
             </div>
 
-            {/* Mist-Blue Safety Pause Trigger (View 3) */}
+            {/* Warm Sage-Mist Safety Pause Trigger (View 3) */}
             <button
               type="button"
               onClick={() => { setAutoListen(false); cancelCurrentCapture(); onOpenSafetyPause(); }}
               aria-label="Open Safety Pause"
-              className="min-h-[44px] lg:min-h-[38px] inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-full bg-facilitator hover:bg-[#E4EEF5] border border-facilitator-border text-on-facilitator text-[12px] sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer"
+              className="min-h-[44px] lg:min-h-[38px] inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-full bg-facilitator hover:bg-primary-container/60 border border-facilitator-border text-on-facilitator text-[12px] sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer"
             >
               <Shield
                 className="w-3.5 h-3.5 text-facilitator-accent shrink-0"
@@ -1344,19 +1682,18 @@ export function LiveRoleplayStudio({
             </button>
           </div>
         </div>
-        <SimulationNotice />
       </header>
 
       {/* Main Workspace */}
       <main
-        className={`flex-1 min-h-0 w-full max-w-7xl mx-auto px-3 sm:px-6 py-2.5 sm:py-4 grid grid-cols-1 gap-4 lg:gap-5 items-stretch ${
+        className={`flex-1 min-h-0 w-full max-w-7xl mx-auto px-3 sm:px-6 py-2 sm:py-3 grid grid-cols-1 gap-4 lg:gap-5 items-stretch ${
           desktopPanelOpen ? "lg:grid-cols-[68fr_32fr]" : "lg:grid-cols-1 max-w-4xl"
         }`}
       >
         {/* Left Main Voice Stage */}
         <section
           ref={stageRef}
-          className="voice-stage relative overflow-y-auto overflow-x-hidden overscroll-contain bg-surface-container border border-outline rounded-[22px] sm:rounded-[24px] carevoice-card p-3 sm:p-4 xl:p-5 flex flex-col items-center justify-between gap-2 sm:gap-2.5 min-h-0"
+          className="voice-stage relative overflow-y-auto lg:overflow-hidden overflow-x-hidden overscroll-contain bg-surface-container border border-outline rounded-[22px] sm:rounded-[24px] carevoice-card p-3 sm:p-4 flex flex-col items-center justify-between gap-2 min-h-0"
           aria-label={`Voice roleplay studio with ${resident.name}`}
         >
           {isArthur && (
@@ -1413,15 +1750,15 @@ export function LiveRoleplayStudio({
           </div>
 
           {/* Center Focal Point: Living 450ms Crossfading Portrait + Audio-Reactive Rings + Caption */}
-          <div className="resident-stage relative z-10 flex flex-col items-center gap-3 sm:gap-4 text-center w-full max-w-2xl my-auto">
-            <div className="stage-portrait w-[152px] h-[152px] sm:w-[180px] sm:h-[180px] xl:w-[228px] xl:h-[228px] relative flex items-center justify-center shrink-0">
+          <div className="resident-stage relative z-10 flex-1 min-h-0 w-full max-w-2xl flex flex-col items-center justify-center gap-2.5 sm:gap-3 text-center lg:overflow-y-auto lg:overscroll-contain">
+            <div className="stage-portrait w-[144px] h-[144px] sm:w-[164px] sm:h-[164px] xl:w-[184px] xl:h-[184px] relative flex items-center justify-center shrink-0">
               <div
                 className={`ambient-glow-crossfade absolute inset-0 rounded-full ${moodTheme.ambientGlow}`}
                 aria-hidden="true"
               />
 
               {isThinking ? (
-                <div className="relative w-[124px] h-[124px] sm:w-[144px] sm:h-[144px] xl:w-[172px] xl:h-[172px] rounded-full p-1.5 orbit-sage-shimmer flex items-center justify-center">
+                <div className="relative w-[112px] h-[112px] sm:w-[130px] sm:h-[130px] xl:w-[146px] xl:h-[146px] rounded-full p-1.5 orbit-sage-shimmer flex items-center justify-center">
                   {resident.portraitsByLevel ? (
                     <div className="relative w-full h-full rounded-full overflow-hidden halo-ring-l3 bg-primary-container">
                       {([1, 2, 3, 4] as MoodLevel[]).map((lvl) => (
@@ -1470,7 +1807,7 @@ export function LiveRoleplayStudio({
                   <div className="relative">
                     {resident.portraitsByLevel ? (
                       <div
-                        className={`relative w-[108px] h-[108px] sm:w-[128px] sm:h-[128px] xl:w-[168px] xl:h-[168px] rounded-full overflow-hidden transition-shadow duration-[450ms] ease-[ease] bg-primary-container ${moodTheme.portraitHalo}`}
+                        className={`relative w-[104px] h-[104px] sm:w-[120px] sm:h-[120px] xl:w-[140px] xl:h-[140px] rounded-full overflow-hidden transition-shadow duration-[450ms] ease-[ease] bg-primary-container ${moodTheme.portraitHalo}`}
                       >
                         {([1, 2, 3, 4] as MoodLevel[]).map((lvl) => (
                           <ResidentAvatar
@@ -1496,7 +1833,7 @@ export function LiveRoleplayStudio({
                         src={portraitSrc}
                         name={resident.name}
                         alt={`Portrait of ${resident.name}, age ${resident.age}`}
-                        className={`w-[108px] h-[108px] sm:w-[128px] sm:h-[128px] xl:w-[168px] xl:h-[168px] rounded-full object-cover transition-all duration-[450ms] ${moodTheme.portraitHalo}`}
+                        className={`w-[104px] h-[104px] sm:w-[120px] sm:h-[120px] xl:w-[140px] xl:h-[140px] rounded-full object-cover transition-all duration-[450ms] ${moodTheme.portraitHalo}`}
                         fallbackTextClass="text-[36px]"
                       />
                     )}
@@ -1545,7 +1882,7 @@ export function LiveRoleplayStudio({
 
             {/* Spoken Caption Card with Inline Waveform Playback */}
             <div
-              className={`relative w-full max-w-xl px-4 sm:px-6 py-3 sm:py-4 rounded-[18px] bg-surface-container/95 border shadow-sm transition-colors ${moodTheme.captionBorder}`}
+              className={`relative w-full max-w-xl px-4 sm:px-5 py-2.5 sm:py-3.5 rounded-[18px] bg-surface-container/95 border shadow-sm transition-colors ${moodTheme.captionBorder}`}
             >
               {isThinking ? (
                 <div className="flex items-center justify-center gap-3 py-2">
@@ -1559,8 +1896,8 @@ export function LiveRoleplayStudio({
                   </span>
                 </div>
               ) : (
-                <div className="flex flex-col gap-2.5">
-                  <p className="font-quote font-normal italic text-[18px] sm:text-[21px] leading-[1.46] text-[#232E36] text-pretty">
+                <div className="flex flex-col gap-2">
+                  <p className="font-quote font-normal italic text-[17px] sm:text-[19px] leading-[1.44] text-[#232E36] text-pretty">
                     &ldquo;{latestResidentTurn?.text || openingLine}&rdquo;
                   </p>
 
@@ -1570,10 +1907,10 @@ export function LiveRoleplayStudio({
                       type="button"
                       onClick={handleReplayAudio}
                       disabled={isRecording || isThinking}
-                      aria-label={playback.isPlaying ? "Pause audio" : "Play audio"}
-                      className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-primary-container text-primary hover:bg-primary hover:text-on-primary transition-colors flex items-center justify-center shrink-0 cursor-pointer"
+                      aria-label={isLatestResidentPlaying ? "Pause audio" : "Play audio"}
+                      className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-full bg-primary-container text-primary hover:bg-primary hover:text-on-primary transition-colors flex items-center justify-center shrink-0 cursor-pointer"
                     >
-                      {playback.isPlaying ? (
+                      {isLatestResidentPlaying ? (
                         <Pause className="w-3.5 h-3.5" aria-hidden="true" />
                       ) : (
                         <Play className="w-3.5 h-3.5 ml-0.5" aria-hidden="true" />
@@ -1586,7 +1923,8 @@ export function LiveRoleplayStudio({
                     >
                       {WAVEFORM_HEIGHTS.map((h, i) => {
                         const threshold = (i + 1) / WAVEFORM_HEIGHTS.length;
-                        const active = playback.progress >= threshold;
+                        const active =
+                          isLatestResidentPlaying && playback.progress >= threshold;
                         return (
                           <span
                             key={i}
@@ -1600,7 +1938,7 @@ export function LiveRoleplayStudio({
                     </div>
 
                     <span className="text-[12px] font-medium text-on-surface-variant tabular-nums shrink-0">
-                      {playback.isPlaying
+                      {isLatestResidentPlaying
                         ? !playback.usingFallback && playback.duration > 0
                           ? `${formatClock(playback.currentTime)} / ${formatClock(playback.duration)}`
                           : "Playing"
@@ -1611,24 +1949,50 @@ export function LiveRoleplayStudio({
               )}
             </div>
 
-            {/* Calm Live Recording Indicator */}
+            {/* Calm Live Recording Indicator + 5-bar Mic Level Meter */}
             {isRecording && (
-              <p className="text-[13px] text-primary font-medium animate-rise-in max-w-md tabular-nums">
-                Listening... speak naturally to {resident.name} · {formatClock(recordingSeconds)}
-              </p>
+              <div className="flex flex-col items-center gap-1 animate-rise-in">
+                <div className="flex items-center gap-2.5 text-[12.5px] text-primary font-medium tabular-nums">
+                  <div
+                    className="flex items-end gap-0.5 h-3.5"
+                    aria-hidden="true"
+                  >
+                    {[0.45, 0.75, 1, 0.7, 0.5].map((weight, idx) => {
+                      const heightPx = Math.max(3, Math.round(3 + Math.min(1, micLevel * 1.4) * weight * 11));
+                      return (
+                        <span
+                          key={idx}
+                          className={`w-1 rounded-full transition-[height] duration-75 ${
+                            micLevel >= 0.03 ? "bg-primary" : "bg-outline-variant"
+                          }`}
+                          style={{ height: `${heightPx}px` }}
+                        />
+                      );
+                    })}
+                  </div>
+                  <span>
+                    Listening... speak naturally to {resident.name} · {formatClock(recordingSeconds)}
+                  </span>
+                </div>
+                {quietMicHint && (
+                  <p className="text-[11.5px] text-on-warning-container bg-warning-container/85 border border-warning/25 px-2.5 py-0.5 rounded-full" role="status">
+                    Mic signal is very quiet—check your browser mic input
+                  </p>
+                )}
+              </div>
             )}
 
-            {/* Calm Inline Notice / API Error Message */}
+            {/* Compact Inline Retry Notice for actual /api/turn dialogue failures only */}
             {errorMessage && (
               <div
-                className="w-full max-w-xl px-4 py-2.5 rounded-[14px] bg-warning-container border border-warning/30 text-on-warning-container text-[13px] flex items-center justify-between gap-3 text-left"
+                className="w-full max-w-xl px-3.5 py-1.5 rounded-[14px] bg-surface-recessed border border-outline text-on-surface-variant text-[12.5px] flex items-center justify-between gap-3 text-left"
                 role="alert"
               >
-                <span>{errorMessage}</span>
+                <span>{errorMessage.replace(/,?\s*or type your response\.?$/i, ".")}</span>
                 <button
                   type="button"
                   onClick={onDismissError}
-                  className="font-medium underline whitespace-nowrap shrink-0 cursor-pointer min-h-[44px]"
+                  className="font-medium text-on-surface underline whitespace-nowrap shrink-0 cursor-pointer min-h-[36px]"
                 >
                   Dismiss
                 </button>
@@ -1636,14 +2000,15 @@ export function LiveRoleplayStudio({
             )}
           </div>
 
-          {/* Bottom Control Dock: Voice Dock / Text Composer / Mic-Blocked Fallback */}
-          <div className="voice-dock sticky bottom-0 z-20 w-full flex flex-col items-center gap-1.5 shrink-0 bg-surface-container/95 backdrop-blur-md pt-2 pb-1">
-            {playback.ttsError && (
-              <div className={`w-full max-w-xl rounded-[14px] px-3 py-2 text-xs ${playback.ttsError.includes("quota") || playback.ttsError.includes("browser voice is active") ? "border border-outline-recessed bg-surface-recessed text-on-surface-variant" : "border border-warning/25 bg-warning-container text-on-surface-variant"}`} role="status">
-                <span>{playback.ttsError.includes("quota") || playback.ttsError.includes("browser voice is active") ? "Browser voice fallback active" : playback.ttsError}</span>
-                {playback.ttsError.includes("Accept Groq Orpheus terms") && (
-                  <a className="ml-1 font-semibold underline" href="https://console.groq.com/playground?model=canopylabs%2Forpheus-v1-english" target="_blank" rel="noreferrer">Open Groq voice setup</a>
-                )}
+          {/* Bottom Control Dock: Non-overlapping flex footer */}
+          <div className="voice-dock relative z-20 w-full flex flex-col items-center gap-1.5 shrink-0 bg-surface-container/95 pt-1.5 pb-0.5">
+            {isRecording && interimText && (
+              <div
+                className="w-full max-w-xl px-3.5 py-1.5 rounded-[14px] bg-primary-container/70 border border-primary/25 text-[12.5px] leading-[18px] text-on-primary-container animate-rise-in text-center"
+                aria-live="polite"
+              >
+                <span className="font-semibold text-primary mr-1.5">Hearing:</span>
+                <span className="italic">&ldquo;{interimText}&rdquo;</span>
               </div>
             )}
             {micBlocked && inputMode === "voice" ? (
@@ -1718,9 +2083,40 @@ export function LiveRoleplayStudio({
                     <Send className="w-4 h-4" aria-hidden="true" />
                   </button>
                 </div>
-                <span className="text-[12px] text-on-surface-variant">
-                  Enter to send · Shift+Enter for newline · Mic switches back to voice
-                </span>
+                <div className="w-full flex flex-wrap items-center justify-between gap-2 px-1">
+                  <span className="text-[11.5px] text-on-surface-variant">
+                    Enter to send · Shift+Enter for newline · Mic switches back to voice
+                  </span>
+                  <div className="inline-flex items-center gap-1.5 rounded-full bg-surface-recessed border border-outline px-2 py-0.5">
+                    <button
+                      type="button"
+                      onClick={handleToggleMute}
+                      aria-label={
+                        volumeState.muted
+                          ? "Unmute resident audio"
+                          : "Mute resident audio"
+                      }
+                      aria-pressed={volumeState.muted}
+                      className="w-7 h-7 rounded-full flex items-center justify-center text-primary hover:bg-primary-container/60 transition-colors cursor-pointer"
+                    >
+                      <VolumeIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={volumePercent}
+                      aria-label="Output volume"
+                      aria-valuetext={volumeState.muted ? "Muted" : `${volumePercent}%`}
+                      onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                      className="w-16 accent-[#1F6F6B] cursor-pointer"
+                    />
+                    <span className="text-[11px] font-medium text-on-surface-variant tabular-nums w-8 text-right">
+                      {volumeState.muted ? "Muted" : `${volumePercent}%`}
+                    </span>
+                  </div>
+                </div>
               </form>
             ) : (
               <>
@@ -1733,24 +2129,36 @@ export function LiveRoleplayStudio({
                   </p>
                 )}
 
-                <div className="dock-pill inline-flex items-center gap-2.5 sm:gap-5 px-3 sm:px-5 py-2 sm:py-2.5 rounded-full border border-outline-recessed">
+                <div className="dock-pill w-full sm:w-auto max-w-full flex flex-wrap xl:flex-nowrap items-center justify-center gap-2 sm:gap-3 px-3 sm:px-4 py-2 rounded-[24px] xl:rounded-full border border-outline-recessed">
                   <button
                     type="button"
                     aria-pressed={autoListen}
                     onClick={() => {
-                      if (autoListen) { setAutoListen(false); cancelCurrentCapture(); }
-                      else { setAutoListen(true); void startRecording(); }
+                      if (autoListen) {
+                        setAutoListen(false);
+                        cancelCurrentCapture();
+                      } else {
+                        setAutoListen(true);
+                        void startRecording();
+                      }
                     }}
                     disabled={isThinking || isGeneratingDebrief}
-                    className={`min-h-[40px] rounded-full border px-3 text-[12px] font-medium transition-colors ${autoListen ? "border-primary bg-primary-container text-on-primary-container" : "border-outline bg-surface-container text-on-surface-variant"}`}
-                  >Auto-Listen {autoListen ? "On" : "Off"}</button>
+                    className={`min-h-[40px] rounded-full border px-2.5 sm:px-3 text-[11.5px] sm:text-[12px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                      autoListen
+                        ? "border-primary bg-primary-container text-on-primary-container"
+                        : "border-outline bg-surface-container text-on-surface-variant hover:bg-primary-container/60"
+                    }`}
+                  >
+                    Auto-Listen {autoListen ? "On" : "Off"}
+                  </button>
+
                   <button
                     type="button"
                     onClick={handleReplayAudio}
                     disabled={isThinking || isRecording}
-                    className="min-h-[44px] min-w-[44px] inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-full bg-surface-container border border-outline hover:bg-primary-container text-on-surface text-[12px] sm:text-[13px] font-medium whitespace-nowrap disabled:opacity-50 transition-colors cursor-pointer"
+                    className="min-h-[40px] sm:min-h-[44px] inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-full bg-surface-container border border-outline hover:bg-primary-container/60 text-on-surface text-[12px] sm:text-[13px] font-medium whitespace-nowrap disabled:opacity-50 transition-colors cursor-pointer"
                   >
-                    {playback.isPlaying ? (
+                    {isLatestResidentPlaying ? (
                       <RotateCcw
                         className="w-4 h-4 text-primary shrink-0"
                         aria-hidden="true"
@@ -1762,14 +2170,14 @@ export function LiveRoleplayStudio({
                       />
                     )}
                     <span className="sm:hidden">
-                      {playback.isPlaying
+                      {isLatestResidentPlaying
                         ? `${Math.round(playback.progress * 100)}%`
                         : "Replay"}
                     </span>
                     <span className="hidden sm:inline tabular-nums">
-                      {playback.isPlaying
+                      {isLatestResidentPlaying
                         ? `Playing · ${formatClock(playback.currentTime)}`
-                        : "Replay Audio"}
+                        : "Replay"}
                     </span>
                   </button>
 
@@ -1806,23 +2214,54 @@ export function LiveRoleplayStudio({
                       cancelCurrentCapture();
                       onChangeInputMode("text");
                     }}
-                    className="min-h-[44px] min-w-[44px] inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-full bg-surface-container border border-outline hover:bg-primary-container text-on-surface-variant hover:text-on-surface text-[12px] sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer"
+                    className="min-h-[40px] sm:min-h-[44px] inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-full bg-surface-container border border-outline hover:bg-primary-container/60 text-on-surface-variant hover:text-on-surface text-[12px] sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer"
                   >
                     <Keyboard className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span className="sm:hidden">Type</span>
                     <span className="hidden sm:inline">Type instead</span>
                   </button>
+
+                  {/* Accessible Device Output Volume / Mute Controller */}
+                  <div className="inline-flex items-center gap-1.5 min-h-[40px] px-2.5 py-1 rounded-full bg-surface-container border border-outline">
+                    <button
+                      type="button"
+                      onClick={handleToggleMute}
+                      aria-label={
+                        volumeState.muted
+                          ? "Unmute resident audio"
+                          : "Mute resident audio"
+                      }
+                      aria-pressed={volumeState.muted}
+                      className="w-8 h-8 rounded-full flex items-center justify-center text-primary hover:bg-primary-container/60 transition-colors cursor-pointer shrink-0"
+                    >
+                      <VolumeIcon className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={volumePercent}
+                      aria-label="Output volume"
+                      aria-valuetext={volumeState.muted ? "Muted" : `${volumePercent}%`}
+                      onChange={(e) => handleVolumeChange(Number(e.target.value))}
+                      className="w-16 sm:w-20 accent-[#1F6F6B] cursor-pointer"
+                    />
+                    <span className="text-[11px] font-medium text-on-surface-variant tabular-nums w-8 text-right shrink-0">
+                      {volumeState.muted ? "Mute" : `${volumePercent}%`}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="flex flex-col items-center gap-0.5">
-                  <span className="text-[13px] font-medium text-on-surface">
+                  <span className="text-[12.5px] font-medium text-on-surface">
                     {isThinking
                       ? "Mic locked during response"
                       : isRecording
                       ? "Release or click to finish speaking"
                       : "Click or Hold to Speak"}
                   </span>
-                  <span className="text-[12px] text-on-surface-variant hidden lg:inline">
+                  <span className="text-[11.5px] text-on-surface-variant hidden lg:inline">
                     Spacebar to talk · Audio ready
                   </span>
                   <button
@@ -1904,6 +2343,7 @@ export function LiveRoleplayStudio({
         open={architectureOpen}
         onClose={closeArchitecture}
       />
+      <PolicyBasisModal policy={selectedPolicy} onClose={closePolicyModal} />
     </div>
   );
 }

@@ -79,11 +79,22 @@ export class StructuredOutputError extends Error {
   }
 }
 
+const PLACEHOLDER_API_KEY_RE =
+  /^(?:your[_-]?|replace[_-]?|placeholder|changeme|todo|none|null|example|paste[_-]?|<[^>]+>)/i;
+
+const rejectedCerebrasKeys = new Set<string>();
+
+function normalizeOptionalApiKey(value: string | undefined): string | null {
+  const trimmed = value?.trim() || "";
+  if (!trimmed || PLACEHOLDER_API_KEY_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
 export function readProviderConfiguration(
   env: Record<string, string | undefined> = process.env
 ): ProviderConfiguration {
   const groqApiKey = env.GROQ_API_KEY?.trim() || null;
-  const cerebrasApiKey = env.CEREBRAS_API_KEY?.trim() || null;
+  const cerebrasApiKey = normalizeOptionalApiKey(env.CEREBRAS_API_KEY);
   if (!groqApiKey) {
     throw new ProviderConfigurationError("Configure a free-tier GROQ_API_KEY to enable hosted dialogue.");
   }
@@ -199,12 +210,21 @@ export async function generateWithModelRotation<T>(params: {
   jsonSchema: unknown;
   validate: (value: unknown) => { success: true; data: T } | { success: false };
   skipModels?: string[];
-}): Promise<ProviderCallResult & { data: T; fallbackUsed: boolean }> {
-  const chain: ModelSpec[] = getModelChain(params.kind, Boolean(params.config.cerebrasApiKey))
+}): Promise<ProviderCallResult & { data: T; fallbackUsed: boolean; attemptedModels: string[] }> {
+  const cerebrasEnabled = Boolean(
+    params.config.cerebrasApiKey && !rejectedCerebrasKeys.has(params.config.cerebrasApiKey)
+  );
+  const chain: ModelSpec[] = getModelChain(params.kind, cerebrasEnabled)
     .filter((spec) => !params.skipModels?.includes(spec.model));
+  if (chain.length === 0) {
+    throw new ProviderRequestError("groq", 503, "All candidate models were already attempted.");
+  }
+  const attemptedModels: string[] = [];
   let lastError: unknown;
+  let primaryRateLimitError: ProviderRequestError | null = null;
   let strictRetryUsed = false;
   for (const [index, spec] of chain.entries()) {
+    attemptedModels.push(spec.model);
     const attempts = strictRetryUsed ? 1 : 2;
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       const prompt = attempt === 0 ? params.initialPrompt
@@ -219,11 +239,43 @@ export async function generateWithModelRotation<T>(params: {
         }, spec.model);
       } catch (error) {
         if (!isFailoverStatus(error)) throw error;
-        lastError = error;
+        console.warn("Model rotation failover", {
+          provider: spec.provider,
+          model: spec.model,
+          status: error instanceof ProviderRequestError ? error.status : null,
+        });
+        if (spec.provider === "groq" && error instanceof ProviderRequestError && error.status === 429) {
+          primaryRateLimitError = error;
+        }
+        if (
+          spec.provider === "cerebras" &&
+          error instanceof ProviderRequestError &&
+          (error.status === 401 || error.status === 403) &&
+          params.config.cerebrasApiKey
+        ) {
+          rejectedCerebrasKeys.add(params.config.cerebrasApiKey);
+        }
+        if (
+          !(
+            spec.provider !== "groq" &&
+            error instanceof ProviderRequestError &&
+            (error.status === 401 || error.status === 403) &&
+            primaryRateLimitError !== null
+          )
+        ) {
+          lastError = error;
+        }
         break;
       }
       const data = parseValidatedOutput(result.outputText, params.validate);
-      if (data !== null) return { ...result, data, fallbackUsed: index > 0 || Boolean(params.skipModels?.length) };
+      if (data !== null) {
+        return {
+          ...result,
+          data,
+          fallbackUsed: index > 0 || Boolean(params.skipModels?.length),
+          attemptedModels,
+        };
+      }
       if (attempt === 0 && !strictRetryUsed) {
         strictRetryUsed = true;
         continue;
@@ -231,6 +283,14 @@ export async function generateWithModelRotation<T>(params: {
       lastError = new StructuredOutputError();
       break;
     }
+  }
+  if (
+    primaryRateLimitError !== null &&
+    lastError instanceof ProviderRequestError &&
+    lastError.provider !== "groq" &&
+    (lastError.status === 401 || lastError.status === 403)
+  ) {
+    throw primaryRateLimitError;
   }
   if (lastError instanceof Error) throw lastError;
   throw new StructuredOutputError();
@@ -392,13 +452,46 @@ export async function transcribeWithGroq(
   return payload.text.trim();
 }
 
+const MAX_WAV_CACHE_ENTRIES = 20;
+const ALLOWED_WAV_CONTENT_TYPES = new Set([
+  "",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/wave",
+  "application/octet-stream",
+]);
+const wavCache = new Map<string, { audioBase64: string; audioMimeType: "audio/wav" }>();
+
+function readWavCache(key: string): { audioBase64: string; audioMimeType: "audio/wav" } | null {
+  const cached = wavCache.get(key);
+  if (!cached) return null;
+  wavCache.delete(key);
+  wavCache.set(key, cached);
+  return cached;
+}
+
+function writeWavCache(key: string, entry: { audioBase64: string; audioMimeType: "audio/wav" }): void {
+  if (wavCache.has(key)) wavCache.delete(key);
+  while (wavCache.size >= MAX_WAV_CACHE_ENTRIES) {
+    const oldest = wavCache.keys().next().value;
+    if (oldest === undefined) break;
+    wavCache.delete(oldest);
+  }
+  wavCache.set(key, entry);
+}
+
 export async function synthesizeWithGroq(
   config: ProviderConfiguration,
   text: string,
   voice: string
 ): Promise<{ audioBase64: string | null; audioMimeType: string | null; fallbackReason: string | null }> {
-  if (!config.groqApiKey || !text.trim() || text.length > 185) {
+  if (!config.groqApiKey || !text.trim() || text.length > 200) {
     return { audioBase64: null, audioMimeType: null, fallbackReason: "Voice request is unavailable." };
+  }
+  const cacheKey = `${voice}:${text}`;
+  const cached = readWavCache(cacheKey);
+  if (cached) {
+    return { ...cached, fallbackReason: null };
   }
   try {
     const response = await fetch(`${GROQ_API_BASE_URL}/audio/speech`, {
@@ -415,6 +508,8 @@ export async function synthesizeWithGroq(
       } catch {
         providerMessage = "";
       }
+      const reason = providerMessage || errorText.slice(0, 300) || "No upstream error details.";
+      console.error("Groq Orpheus TTS failed", { status: response.status, voice, reason });
       const fallbackReason = /requires terms acceptance/i.test(providerMessage)
         ? "Accept Groq Orpheus terms to enable Margaret's natural voice."
         : response.status === 429
@@ -422,13 +517,42 @@ export async function synthesizeWithGroq(
           : "Groq voice is unavailable; the browser voice is active.";
       return { audioBase64: null, audioMimeType: null, fallbackReason };
     }
+    const contentType = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    if (!ALLOWED_WAV_CONTENT_TYPES.has(contentType)) {
+      console.error("Groq Orpheus TTS returned unsupported content-type", {
+        status: response.status,
+        voice,
+        contentType,
+      });
+      return { audioBase64: null, audioMimeType: null, fallbackReason: "Generated voice audio had an unsupported media type." };
+    }
     const bytes = Buffer.from(await response.arrayBuffer());
     if (bytes.length < 44 || bytes.toString("ascii", 0, 4) !== "RIFF" || bytes.toString("ascii", 8, 12) !== "WAVE") {
+      console.error("Groq Orpheus TTS returned non-WAV payload", {
+        status: response.status,
+        voice,
+        byteLength: bytes.length,
+        contentType,
+        header: bytes.subarray(0, 12).toString("ascii"),
+      });
       return { audioBase64: null, audioMimeType: null, fallbackReason: "Generated voice audio was not a valid WAV file." };
     }
-    if (bytes.length > 2_500_000) return { audioBase64: null, audioMimeType: null, fallbackReason: "Generated voice audio exceeded the safe size limit." };
-    return { audioBase64: bytes.toString("base64"), audioMimeType: "audio/wav", fallbackReason: null };
-  } catch {
+    if (bytes.length > 2_500_000) {
+      console.error("Groq Orpheus TTS exceeded max WAV byte limit", {
+        status: response.status,
+        voice,
+        byteLength: bytes.length,
+      });
+      return { audioBase64: null, audioMimeType: null, fallbackReason: "Generated voice audio exceeded the safe size limit." };
+    }
+    const entry = { audioBase64: bytes.toString("base64"), audioMimeType: "audio/wav" as const };
+    writeWavCache(cacheKey, entry);
+    return { ...entry, fallbackReason: null };
+  } catch (error) {
+    console.error("Groq Orpheus TTS request error", {
+      voice,
+      reason: error instanceof Error ? error.message : String(error),
+    });
     return { audioBase64: null, audioMimeType: null, fallbackReason: "Groq voice is unavailable; the browser voice is active." };
   }
 }

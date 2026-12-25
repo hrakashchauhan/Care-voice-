@@ -10,18 +10,21 @@ import {
   MessageSquare,
   Mic,
 } from "lucide-react";
-import { ActiveResidentId, SpeechLocale, StudentRole, TtsEngine } from "../types/carevoice";
+import {
+  ActiveResidentId,
+  SavedDebriefRun,
+  SpeechLocale,
+  StudentRole,
+} from "../types/carevoice";
 import { RESIDENTS } from "../data/residents";
 import { CareVoiceLogo } from "./CareVoiceLogo";
 import { ResidentAvatar } from "./ResidentAvatar";
-import { SimulationNotice } from "./SimulationNotice";
 import { voiceAudio } from "../utils/audio";
 
 interface ScenarioBriefProps {
   residentId: ActiveResidentId;
   studentRole: StudentRole;
   speechLocale: SpeechLocale;
-  ttsEngine: TtsEngine;
   useTextFallback: boolean;
   isStartingSession?: boolean;
   startError?: string | null;
@@ -29,7 +32,6 @@ interface ScenarioBriefProps {
   onToggleTextFallback: () => void;
   onChangeStudentRole: (role: StudentRole) => void;
   onChangeSpeechLocale: (locale: SpeechLocale) => void;
-  onChangeTtsEngine: (engine: TtsEngine) => void;
   onOpenLibrary: () => void;
   onOpenHowItWorks: () => void;
   onOpenPortraitStudy: () => void;
@@ -39,6 +41,7 @@ interface ScenarioBriefProps {
   onStartFresh?: () => void;
   visitMemory?: "fresh" | "continue";
   onVisitMemoryChange?: (value: "fresh" | "continue") => void;
+  pastRuns?: SavedDebriefRun[];
   localRunCount?: number;
   onClearLocalData?: () => void;
 }
@@ -60,7 +63,6 @@ export function ScenarioBrief({
   residentId,
   studentRole,
   speechLocale,
-  ttsEngine,
   useTextFallback,
   isStartingSession = false,
   startError = null,
@@ -68,7 +70,6 @@ export function ScenarioBrief({
   onToggleTextFallback,
   onChangeStudentRole,
   onChangeSpeechLocale,
-  onChangeTtsEngine,
   onOpenLibrary,
   onOpenHowItWorks,
   onOpenPortraitStudy,
@@ -78,13 +79,15 @@ export function ScenarioBrief({
   onStartFresh,
   visitMemory = "fresh",
   onVisitMemoryChange,
-  localRunCount = 0,
+  pastRuns = [],
+  localRunCount,
   onClearLocalData,
 }: ScenarioBriefProps) {
   const [optionsOpen, setOptionsOpen] = useState(false);
-  const [pastRuns, setPastRuns] = useState<Array<{ id: string; completedAt: string; summaryHeadline: string; keyTakeaway: string; transcript: Array<{ speaker: string; text: string }> }>>([]);
+  const [showPastRuns, setShowPastRuns] = useState(false);
   const [micState, setMicState] = useState<MicCapabilityState>("checking");
   const resident = RESIDENTS[residentId];
+  const effectiveRunCount = localRunCount ?? pastRuns.length;
 
   const inspectMicrophone = useCallback(async (requestPrompt: boolean) => {
     if (typeof window === "undefined") return;
@@ -140,7 +143,9 @@ export function ScenarioBrief({
   useEffect(() => {
     void inspectMicrophone(false);
   }, [inspectMicrophone]);
-  useEffect(() => { if (localRunCount === 0) setPastRuns([]); }, [localRunCount]);
+  useEffect(() => {
+    if (effectiveRunCount === 0) setShowPastRuns(false);
+  }, [effectiveRunCount]);
 
   const micIndicator = (() => {
     if (useTextFallback) {
@@ -209,7 +214,6 @@ export function ScenarioBrief({
           </button>
         </div>
       </header>
-      <SimulationNotice />
       <main className="brief-main">
         <div className="brief-intro">
           <span className="eyebrow"><span className="eyebrow-line" /> THE CONVERSATION PRACTICE</span>
@@ -276,23 +280,54 @@ export function ScenarioBrief({
                 </button>
               </div>
             </div>
-          {/* Collapsed Options Drawer: Student Role (Unspecified | Female | Male) */}
+          {/* Collapsed Options Drawer */}
           {optionsOpen && (
             <div className="pt-4 border-t border-outline flex flex-col gap-3.5 animate-rise-in">
               <label className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 rounded-[14px] bg-surface-recessed border border-outline text-[13px] font-medium text-on-surface-variant">
                 <span>Visit Memory</span>
                 <select value={visitMemory} onChange={event => onVisitMemoryChange?.(event.target.value as "fresh" | "continue")} className="min-h-10 rounded-lg border border-outline bg-surface-container px-3 text-on-surface">
                   <option value="fresh">Fresh Visit (Default)</option>
-                  <option value="continue" disabled={localRunCount === 0}>Continue Next Visit</option>
+                  <option value="continue" disabled={effectiveRunCount === 0}>Continue Next Visit</option>
                 </select>
               </label>
               <div className="flex flex-col gap-2 rounded-[14px] bg-surface-recessed border border-outline px-4 py-3 text-[13px]">
-                <div className="flex items-center justify-between gap-2">
-                <span>Past Local Runs ({localRunCount})</span>
-                {localRunCount > 0 && <button type="button" className="text-button" onClick={() => { try { const runs = JSON.parse(localStorage.getItem("carevoice_local_history_v1") || "[]") as Array<{ id: string; residentId: ActiveResidentId; completedAt: string; summaryHeadline: string; keyTakeaway: string; transcript: Array<{ speaker: string; text: string }> }>; setPastRuns(runs.filter(run => run.residentId === residentId)); } catch { setPastRuns([]); } }}>View saved debriefs</button>}
-                {localRunCount > 0 && <button type="button" className="text-button" onClick={onClearLocalData}>Clear Local Data</button>}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>Past Local Runs ({effectiveRunCount})</span>
+                  <div className="flex items-center gap-3">
+                    {pastRuns.length > 0 && (
+                      <button
+                        type="button"
+                        className="text-button"
+                        aria-expanded={showPastRuns}
+                        onClick={() => setShowPastRuns((prev) => !prev)}
+                      >
+                        {showPastRuns ? "Hide saved debriefs" : "View saved debriefs"}
+                      </button>
+                    )}
+                    {(effectiveRunCount > 0 || Boolean(unfinishedSession)) && onClearLocalData && (
+                      <button type="button" className="text-button" onClick={onClearLocalData}>
+                        Clear Local Data
+                      </button>
+                    )}
+                  </div>
                 </div>
-                {pastRuns.map(run => <details key={run.id} className="rounded-lg border border-outline bg-surface-container p-3"><summary className="cursor-pointer font-medium">{new Date(run.completedAt).toLocaleString()} · {run.summaryHeadline}</summary><p className="mt-2 text-on-surface-variant">{run.keyTakeaway}</p><ol className="mt-2 max-h-40 overflow-auto space-y-1 text-xs">{run.transcript.map((turn, index) => <li key={`${run.id}-${index}`}><strong>{turn.speaker === "student" ? "You" : resident.name}:</strong> {turn.text}</li>)}</ol></details>)}
+                {showPastRuns && pastRuns.map((run) => (
+                  <details key={run.id} className="rounded-lg border border-outline bg-surface-container p-3">
+                    <summary className="cursor-pointer font-medium">
+                      {new Date(run.completedAt).toLocaleString()} · {run.summaryHeadline}
+                    </summary>
+                    {run.keyTakeaway && (
+                      <p className="mt-2 text-on-surface-variant">{run.keyTakeaway}</p>
+                    )}
+                    <ol className="mt-2 max-h-40 overflow-auto space-y-1 text-xs">
+                      {run.transcript.map((turn, index) => (
+                        <li key={`${run.id}-${index}`}>
+                          <strong>{turn.speaker === "student" ? "You" : RESIDENTS[run.residentId].name}:</strong> {turn.text}
+                        </li>
+                      ))}
+                    </ol>
+                  </details>
+                ))}
               </div>
               <label className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 rounded-[14px] bg-surface-recessed border border-outline text-[13px] font-medium text-on-surface-variant">
                 <span>Speech accent</span>
@@ -304,16 +339,6 @@ export function ScenarioBrief({
                   <option value="en-AU">English · Australia</option>
                   <option value="en-IN">English · India</option>
                   <option value="hi-IN">Hindi · India</option>
-                </select>
-              </label>
-              <label className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 rounded-[14px] bg-surface-recessed border border-outline text-[13px] font-medium text-on-surface-variant">
-                <span>Resident voice</span>
-                <select
-                  value={ttsEngine}
-                  onChange={(event) => onChangeTtsEngine(event.target.value as TtsEngine)}
-                  className="min-h-10 rounded-lg border border-outline bg-surface-container px-3 text-on-surface"
-                >
-                  <option value="system">System voice</option>
                 </select>
               </label>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-[14px] bg-surface-recessed border border-outline">
@@ -367,8 +392,8 @@ export function ScenarioBrief({
           </div>
         </section>
         <footer className="brief-footer">
-          <span><ShieldCheck size={15} aria-hidden="true" /> A fictional scenario. A real chance to practise.</span>
-          <p>Use invented names only. Speech and text may be processed by voice and AI services.</p>
+          <span className="text-[11px] text-[#7A756D]"><ShieldCheck size={14} aria-hidden="true" /> Fictional Training Simulation • No Real Data</span>
+          <p className="text-[11px] text-[#7A756D]">Use invented names only. Speech and text may be processed by voice and AI services.</p>
         </footer>
       </main>
       <div className="brief-mobile-action">

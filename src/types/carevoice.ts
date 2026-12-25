@@ -51,6 +51,18 @@ export interface ResidentProfile {
   initialMoodLabel: string;
 }
 
+export interface ActiveResidentAudio {
+  id: string;
+  text: string;
+  moodLevel: MoodLevel;
+  audioBase64: string | null;
+  audioMimeType: string | null;
+  voiceStyleCue?: string;
+  ttsFallbackReason?: string | null;
+  resolvedVoiceId?: string;
+  voiceGender?: "female" | "male";
+}
+
 export interface TranscriptTurn {
   id: string;
   speaker: "student" | "resident";
@@ -66,6 +78,7 @@ export interface TranscriptTurn {
   memoryCheckLabel?: string;
   voiceStyleCue?: string;
   isFacilitator?: boolean;
+  studentAudioId?: string;
   telemetry?: TurnTelemetry;
 }
 
@@ -74,12 +87,17 @@ export interface TurnLatencyMetrics {
   ragMs: number;
   llmMs: number;
   ttsMs: number;
+  networkMs?: number;
   totalReplyMs: number;
 }
 
 export interface PolicyCitation {
   id: string;
   title: string;
+  text?: string;
+  pillar?: "communication" | "consent" | "dignity";
+  scoringBasis?: string[];
+  score?: number;
 }
 
 export interface TurnTelemetry {
@@ -102,6 +120,7 @@ export interface TurnPayload {
   mimeType?: string;
   fallbackText?: string;
   sttMs?: number;
+  studentAudioId?: string;
   speechMetrics?: { durationMs: number; wordCount: number; wordsPerMinute: number; interruptedResident: boolean };
 }
 
@@ -171,16 +190,24 @@ export interface RoleplayEvaluatorState {
   estimatedCostUsd: number | null;
 }
 
+export type FeedbackPillarSignal = "strong" | "developing" | "needs_focus";
 export type FeedbackPillarRating = "Strong" | "Developing" | "Needs Attention";
 
 export interface FeedbackPillar {
+  score: number;
+  signal: FeedbackPillarSignal;
   rating: FeedbackPillarRating;
+  short_summary: string;
+  scoring_basis: string[];
   coaching: string;
   quote: string | null;
   tip: string;
+  policy_id: string;
+  policy_title: string;
 }
 
 export interface DebriefReportData {
+  overall_score: number;
   policyCitations?: PolicyCitation[];
   summary_headline: string;
   summary_overview: string;
@@ -195,4 +222,36 @@ export interface DebriefReportData {
     dignity: FeedbackPillar;
   };
   key_takeaway: string;
+}
+
+export const ACTIVE_SESSION_STORAGE_KEY = "carevoice_active_session_v1";
+export const LOCAL_HISTORY_STORAGE_KEY = "carevoice_local_history_v1";
+
+export interface LocalSession {
+  sessionId: string;
+  sessionToken: string;
+  residentId: ActiveResidentId;
+  studentRole: StudentRole;
+  accentLocale: SpeechLocale;
+  transcript: TranscriptTurn[];
+  trustScore: number;
+  trustHistory: TrustHistoryEntry[];
+  memoryFacts: MemoryFact[];
+  elapsedSeconds: number;
+  distressTriggered: boolean;
+  openingLine: string;
+  savedAt: number;
+}
+
+export interface SavedDebriefRun {
+  id: string;
+  completedAt: string;
+  residentId: ActiveResidentId;
+  finalTrust: number;
+  moodLabel: string;
+  memoryFacts: MemoryFact[];
+  summaryHeadline: string;
+  keyTakeaway: string;
+  transcript: TranscriptTurn[];
+  feedback: DebriefReportData;
 }
