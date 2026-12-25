@@ -11,6 +11,7 @@ import {
   StructuredOutputError,
   synthesizeWithGroq,
   toStrictGroqSchema,
+  transcribeWithGroq,
 } from "./aiProviders.ts";
 
 const usage = {
@@ -563,6 +564,50 @@ describe("CareVoice provider configuration and recovery", () => {
           err.status === 429
       );
       assert.equal(cerebrasCalls, 1);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("passes language='en' for en-AU/en-IN, omits language for hi-IN, and adds aged-care prompt in Whisper FormData", async () => {
+    const originalFetch = globalThis.fetch;
+    const captured: Array<{ locale: string; language: FormDataEntryValue | null; prompt: FormDataEntryValue | null }> = [];
+    let currentLocale = "en-AU";
+
+    globalThis.fetch = async (_input, init) => {
+      const form = init?.body as FormData;
+      captured.push({
+        locale: currentLocale,
+        language: form.get("language"),
+        prompt: form.get("prompt"),
+      });
+      return new Response(JSON.stringify({ text: "Could I warm a towel for you?" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+
+    try {
+      const config = readProviderConfiguration({ GROQ_API_KEY: "test-groq" });
+      for (const locale of ["en-AU", "en-IN", "hi-IN"] as const) {
+        currentLocale = locale;
+        const transcript = await transcribeWithGroq(config, {
+          base64: Buffer.from("fake-audio-bytes").toString("base64"),
+          mimeType: "audio/webm",
+          accentLocale: locale,
+        });
+        assert.equal(transcript, "Could I warm a towel for you?");
+      }
+
+      assert.equal(captured[0].language, "en");
+      assert.equal(captured[1].language, "en");
+      assert.equal(captured[2].language, null);
+      for (const entry of captured) {
+        assert.equal(
+          entry.prompt,
+          "Margaret, Arthur, warm towel, shower, bath, bathroom, privacy, tea, knees"
+        );
+      }
     } finally {
       globalThis.fetch = originalFetch;
     }

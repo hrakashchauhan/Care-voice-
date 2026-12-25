@@ -407,7 +407,7 @@ export async function callConfiguredProvider(
 
 export async function transcribeWithGroq(
   config: ProviderConfiguration,
-  audio: { base64: string; mimeType: string }
+  audio: { base64: string; mimeType: string; accentLocale?: "en-AU" | "en-IN" | "hi-IN" }
 ): Promise<string> {
   if (!config.groqApiKey) {
     throw new ProviderConfigurationError("GROQ_API_KEY is required for Groq transcription.");
@@ -425,6 +425,10 @@ export async function transcribeWithGroq(
   );
   form.append("model", config.groqSttModel);
   form.append("response_format", "json");
+  if (audio.accentLocale === "en-AU" || audio.accentLocale === "en-IN") {
+    form.append("language", "en");
+  }
+  form.append("prompt", "Margaret, Arthur, warm towel, shower, bath, bathroom, privacy, tea, knees");
 
   let response: Response;
   try {

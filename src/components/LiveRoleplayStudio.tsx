@@ -26,6 +26,7 @@ import {
   ProviderInfo,
   RoleplayEvaluatorState,
   SpeechLocale,
+  StudentRole,
   TtsEngine,
   TranscriptTurn,
   TurnPayload,
@@ -66,6 +67,7 @@ interface LiveRoleplayStudioProps {
   isThinking: boolean;
   isGeneratingDebrief: boolean;
   inputMode: "voice" | "text";
+  studentRole?: StudentRole;
   speechLocale: SpeechLocale;
   ttsEngine: TtsEngine;
   errorMessage: string | null;
@@ -95,6 +97,7 @@ export function LiveRoleplayStudio({
   isThinking,
   isGeneratingDebrief,
   inputMode,
+  studentRole = "unspecified",
   speechLocale,
   ttsEngine,
   errorMessage,
@@ -780,6 +783,10 @@ export function LiveRoleplayStudio({
     }
     void voiceAudio.replayStudentTurn(turn.studentAudioId, turn.text, {
       locale: speechLocale,
+      gender:
+        studentRole === "female" || studentRole === "male"
+          ? studentRole
+          : undefined,
       onState: (next) =>
         setPlayback((current) => ({
           ...current,

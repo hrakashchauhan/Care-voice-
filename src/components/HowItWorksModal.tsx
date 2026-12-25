@@ -25,7 +25,7 @@ const STEPS = [
   },
   {
     step: "03",
-    title: "Mist-Blue Safety Pause",
+    title: "Calm Safety Pause",
     description:
       "Step out of character anytime into a calm facilitator pause space to catch your breath or reflect.",
     icon: Shield,

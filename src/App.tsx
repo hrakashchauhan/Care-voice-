@@ -13,6 +13,7 @@ import {
   SafetyPauseContext,
   ScreenId,
   ProviderInfo,
+  SavedDebriefRun,
   SpeechLocale,
   StudentRole,
   TtsEngine,
@@ -309,6 +310,7 @@ export default function App() {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   useEffect(() => {
     if (!sessionId || !sessionToken || screen !== "roleplay") return;
+    if (!transcript.some((turn) => turn.speaker === "student")) return;
     saveActiveSession({
       sessionId,
       sessionToken,
@@ -487,8 +489,13 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [screen]);
 
-  const resetSession = (nextResident: ActiveResidentId = residentId) => {
-    clearActiveSession();
+  const resetSession = (
+    nextResident: ActiveResidentId = residentId,
+    options?: { clearSavedActive?: boolean }
+  ) => {
+    if (options?.clearSavedActive !== false) {
+      clearActiveSession();
+    }
     voiceAudio.clearSessionCache();
     const fresh = createInitialState(nextResident);
     setTranscript(fresh.transcript);
@@ -520,7 +527,10 @@ export default function App() {
 
   const handleSelectResident = (id: ActiveResidentId) => {
     setResidentId(id);
-    resetSession(id);
+    if (getPriorMemoryFacts(id).length === 0) {
+      setVisitMemory("fresh");
+    }
+    resetSession(id, { clearSavedActive: false });
   };
 
   const handleStartSession = async () => {
@@ -742,7 +752,44 @@ export default function App() {
     }));
     setElapsedSeconds(saved.elapsedSeconds);
     setDistressTriggered(saved.distressTriggered);
+    setErrorMessage(null);
+    setStartError(null);
+    setActiveResidentAudio(null);
     setScreen("roleplay");
+  };
+
+  const handleOpenSavedRun = (run: SavedDebriefRun) => {
+    const restoredTranscript = restoreSessionTurns(run.transcript, run.residentId);
+    const mood = getMoodFromTrust(run.residentId, run.finalTrust);
+    const studentTurns = restoredTranscript.filter((t) => t.speaker === "student");
+    const lastSeconds = restoredTranscript.at(-1)?.seconds ?? 0;
+    const hadPause = restoredTranscript.some((turn) => turn.isFacilitator);
+
+    stopSessionAudio();
+    setResidentId(run.residentId);
+    setSessionId(null);
+    setSessionToken(null);
+    setTranscript(restoredTranscript);
+    setTrustHistory(restoreTrustHistory(undefined, run.residentId));
+    setElapsedSeconds(lastSeconds);
+    setDistressTriggered(hadPause);
+    setEvaluator((prev) => ({
+      ...prev,
+      trust: clampTrust(run.finalTrust),
+      moodLevel: mood.level,
+      moodLabel: run.moodLabel || mood.label,
+      margaretMood: restoredMoodKey(run.finalTrust, hadPause, undefined),
+      memoryFacts: Array.isArray(run.memoryFacts) ? run.memoryFacts : [],
+      safetyStatus: hadPause ? "Check-In" : "Clear",
+      safetyNote: hadPause
+        ? "Paused for student wellbeing check-in"
+        : "Safety check completed for this session.",
+      turnCount: studentTurns.length,
+    }));
+    setDebriefError(null);
+    setIsGeneratingDebrief(false);
+    setDebriefReport(run.feedback ?? null);
+    setScreen("debrief");
   };
 
   const handleEnterSafetyPause = (
@@ -1251,23 +1298,18 @@ export default function App() {
           }}
           visitMemory={visitMemory}
           onVisitMemoryChange={setVisitMemory}
+          priorMemoryFacts={getPriorMemoryFacts(residentId)}
           pastRuns={getRunsForResident(residentId)}
           localRunCount={getRunsForResident(residentId).length}
-          onClearLocalData={() => {
-            if (
-              window.confirm(
-                "Clear all local CareVoice practice data in this browser?"
-              )
-            ) {
-              clearAllLocalData();
-            }
-          }}
+          onOpenSavedRun={handleOpenSavedRun}
+          onClearLocalData={clearAllLocalData}
         />
       )}
 
       {screen === "roleplay" && (
         <LiveRoleplayStudio
           residentId={residentId}
+          studentRole={studentRole}
           speechLocale={speechLocale}
           ttsEngine={ttsEngine}
           elapsedSeconds={elapsedSeconds}
@@ -1337,6 +1379,8 @@ export default function App() {
           memoryFacts={evaluator.memoryFacts}
           finalTrust={evaluator.trust}
           safetyStatus={evaluator.safetyStatus}
+          speechLocale={speechLocale}
+          studentRole={studentRole}
           onBackToDebrief={() => setScreen("debrief")}
           onPracticeAgain={handlePracticeAgain}
         />

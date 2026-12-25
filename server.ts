@@ -258,6 +258,7 @@ app.post("/api/turn", async (req: Request, res: Response) => {
           await transcribeWithGroq(readProviderConfiguration(), {
             base64: audioBase64,
             mimeType: normalizeAudioMimeType(mimeType),
+            accentLocale: session.accent_locale,
           })
         ).trim();
         if (whisperText) {

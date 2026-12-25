@@ -285,12 +285,73 @@ await withServer(async (base) => {
         await page.goto(base);
         await page.getByRole("heading", { name: /Good care begins/i }).waitFor();
 
+        // How it works modal check (Calm Safety Pause)
+        await page.getByRole("button", { name: /How it works/i }).click();
+        const howItWorksDialog = page.getByRole("dialog", { name: /How CareVoice Works/i });
+        await howItWorksDialog.waitFor();
+        assert.match(await howItWorksDialog.innerText(), /Calm Safety Pause/);
+        assert.doesNotMatch(await howItWorksDialog.innerText(), /Mist-Blue Safety Pause/i);
+        await page.getByRole("button", { name: /Got It/i }).click();
+        await howItWorksDialog.waitFor({ state: "hidden" });
+
+        // Prefer to type? toggle parity (CTA label switches cleanly)
+        await page.getByRole("button", { name: /Prefer to type\?/i }).click();
+        await page.getByRole("button", { name: /Start Text Conversation/i }).first().waitFor();
+        await page.getByRole("button", { name: /Use voice instead/i }).click();
+        await page.getByRole("button", { name: /Start Voice Conversation/i }).first().waitFor();
+
+        // Options drawer: Visit Memory disabled at 0 runs, Speech accent, Student Role dynamic hint, Portrait Study
         await page.getByRole("button", { name: /Options/i }).click();
+        const visitMemorySelect = page.getByLabel("Visit Memory");
+        assert.equal(
+          await visitMemorySelect.locator('option[value="continue"]').isDisabled(),
+          true,
+          "Continue Next Visit must be disabled when 0 prior cues exist"
+        );
+        await page.getByText(/Complete 1 session with captured cues/i).waitFor();
+        await page.getByText(/Completed sessions save locally in this browser\./i).waitFor();
+
+        await page.getByLabel("Speech accent").selectOption("en-IN");
         await page.getByLabel("Speech accent").selectOption("hi-IN");
-        await page.getByRole("radio", { name: "Female" }).click();
+        await page.getByLabel("Speech accent").selectOption("en-AU");
+
+        await page.getByRole("radio", { name: "Male", exact: true }).click();
+        await page.getByText(/shy about physical modesty with a male carer/i).waitFor();
+        await page.getByRole("radio", { name: "Female", exact: true }).click();
+        await page.getByText(/privacy cues feel slightly easier/i).waitFor();
+        await page.getByRole("radio", { name: "Unspecified", exact: true }).click();
+        await page.getByText(/Margaret values calm privacy cues/i).waitFor();
+
+        // Portrait Study modal L1-L4 images
+        await page.getByRole("button", { name: /View Portrait Study/i }).click();
+        const portraitDialog = page.getByRole("dialog", { name: /Margaret's 4 Emotional Levels/i });
+        await portraitDialog.waitFor();
+        await page.waitForFunction(
+          () => {
+            const dialog = document.querySelector('[role="dialog"]');
+            if (!dialog) return false;
+            const imgs = [...dialog.querySelectorAll("img")];
+            return imgs.length === 4 && imgs.every((img) => img.complete && img.naturalWidth > 0);
+          },
+          null,
+          { timeout: 5000 }
+        );
+        await page.getByRole("button", { name: "Close Portrait Study", exact: true }).click();
+        await portraitDialog.waitFor({ state: "hidden" });
+
+        // Change resident modal filters (All / Female / Male)
         await page.getByRole("button", { name: /Change resident/i }).click();
-        await page.getByRole("dialog").waitFor();
+        const libraryDialog = page.getByRole("dialog", { name: /Switch Resident/i });
+        await libraryDialog.waitFor();
+        await libraryDialog.getByRole("tab", { name: /^Female/i }).click();
+        assert.match(await libraryDialog.innerText(), /Margaret/);
+        assert.doesNotMatch(await libraryDialog.innerText(), /Arthur/);
+        await libraryDialog.getByRole("tab", { name: /^Male/i }).click();
+        assert.match(await libraryDialog.innerText(), /Arthur/);
+        assert.doesNotMatch(await libraryDialog.innerText(), /Margaret/);
+        await libraryDialog.getByRole("tab", { name: /^All/i }).click();
         await page.keyboard.press("Escape");
+        await libraryDialog.waitFor({ state: "hidden" });
 
         // Arthur voice gender lock check
         await page.getByRole("button", { name: /Change resident/i }).click();
@@ -585,8 +646,41 @@ await withServer(async (base) => {
         await page.getByText(/★ Memory Recalled/i).first().waitFor();
         await page.getByRole("tab", { name: /^All \(/ }).click();
 
-        await page.getByRole("button", { name: /Back to Feedback/i }).click();
+        const reviewBack = page.getByRole("button", { name: /Back to Feedback/i });
+        await reviewBack.click();
         await page.getByRole("heading", { name: /Gentle, Unhurried Care Opening/i }).waitFor();
+
+        // Return to View 1 via Practice Again and verify local persistence + Saved Debrief + inline Clear
+        await page.getByRole("button", { name: "Practice Again", exact: true }).click();
+        await page.getByRole("heading", { name: /Good care begins/i }).waitFor();
+        await page.getByRole("button", { name: /Options/i }).click();
+        assert.equal(
+          await page.getByLabel("Visit Memory").locator('option[value="continue"]').isDisabled(),
+          false,
+          "Continue Next Visit should unlock after completing a session with captured cues"
+        );
+        await page.getByLabel("Visit Memory").selectOption("continue");
+        await page.getByText(/Carries over 2 cues/i).waitFor();
+        await page.getByText(/Past Local Runs \(1\)/i).waitFor();
+        await page.getByRole("button", { name: /View saved debriefs/i }).click();
+        await page.locator("details summary").first().click();
+        await page.getByText(/8\.3 \/ 10/).first().waitFor();
+        await page.getByRole("button", { name: /Open Full Debrief/i }).click();
+        await page.getByRole("heading", { name: /Gentle, Unhurried Care Opening/i }).waitFor();
+        await page.getByRole("button", { name: "View Full Transcript", exact: true }).first().click();
+        await page.getByText(/Session Transcript/i).waitFor();
+        await page.getByRole("button", { name: "Practice Again", exact: true }).click();
+        await page.getByRole("heading", { name: /Good care begins/i }).waitFor();
+        await page.getByRole("button", { name: /Options/i }).click();
+        await page.getByRole("button", { name: /Clear Local Data/i }).click();
+        await page.getByRole("button", { name: /Confirm clear/i }).click();
+        await page.getByText(/Past Local Runs \(0\)/i).waitFor();
+        assert.equal(
+          await page.getByLabel("Visit Memory").locator('option[value="continue"]').isDisabled(),
+          true,
+          "Continue Next Visit must disable again after clearing local data"
+        );
+
         await page.waitForFunction(
           () => [...document.querySelectorAll("img")].every((img) => img.complete && img.naturalWidth > 0),
           null,
